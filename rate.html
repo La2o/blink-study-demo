@@ -72,6 +72,7 @@
   <span class="exports" id="exports" hidden>
     <button type="button" id="export-candidates">Save candidate worksheet</button>
     <button type="button" id="export-audit">Save audit worksheet</button>
+    <button type="button" id="export-adjudication" hidden>Save adjudication worksheet</button>
   </span>
 </header>
 <div id="setup" class="setup" hidden>
@@ -79,7 +80,7 @@
   <p>You received a folder of short clips and your own worksheet from the study coordinator. Unzip it, then choose that folder below. The clips are played from your computer. <strong>Nothing is uploaded.</strong></p>
   <ol>
     <li><label for="rater">Your rater letter</label>
-      <select id="rater"><option value="">Choose…</option><option value="A">A</option><option value="B">B</option></select></li>
+      <select id="rater"><option value="">Choose…</option><option value="A">A</option><option value="B">B</option><option value="adjudicate">Settle disagreements (third person)</option></select></li>
     <li><label for="folder">The unzipped folder</label>
       <input type="file" id="folder" webkitdirectory multiple disabled>
       <span class="or">or, if your browser cannot pick a folder, open it and select all files inside
@@ -225,24 +226,94 @@ function keepLocal() {
     status("This browser will not keep your progress. Save your worksheets often.", true); return false;
   }
   local.unsent.candidates = local.unsent.audit = true;
-  for (const id of ["export-candidates", "export-audit"]) $(id).classList.remove("sent");
+  for (const id of ["export-candidates", "export-audit", "export-adjudication"]) $(id).classList.remove("sent");
   $("save").textContent = "Kept in this browser · save and send when finished"; $("save").className = "save todo";
   return true;
 }
+// One row for every clip in the order of rater_A.csv; blank where the raters agreed or nothing is decided yet.
+function adjudicationRows() {
+  const decided = new Map(state.candidates.map(item => [item.review_event_id, item]));
+  return local.order.map(id => decided.get(id) || {review_event_id: id});
+}
 function exportWorksheet(kind) {
-  const name = (kind === "audit" ? "audit_rater_" : "rater_") + state.rater + ".csv";
-  const text = kind === "audit" ? toCsv(AUDIT_FIELDS, auditRows()) : toCsv(CANDIDATE_FIELDS, state.candidates);
+  const name = kind === "adjudication" ? "adjudication.csv" : (kind === "audit" ? "audit_rater_" : "rater_") + state.rater + ".csv";
+  const text = kind === "adjudication" ? toCsv(CANDIDATE_FIELDS, adjudicationRows()) :
+    kind === "audit" ? toCsv(AUDIT_FIELDS, auditRows()) : toCsv(CANDIDATE_FIELDS, state.candidates);
   const url = URL.createObjectURL(new Blob([text], {type: "text/csv;charset=utf-8"}));
   const link = document.createElement("a"); link.href = url; link.download = name; document.body.append(link); link.click(); link.remove();
   setTimeout(() => URL.revokeObjectURL(url), 2000);
   local.unsent[kind === "audit" ? "audit" : "candidates"] = false;
-  $(kind === "audit" ? "export-audit" : "export-candidates").classList.add("sent");
+  $(kind === "audit" ? "export-audit" : kind === "adjudication" ? "export-adjudication" : "export-candidates").classList.add("sent");
   const open = state.candidates.filter(item => !item.manual_label).length + state.windows.filter(item => !item.reviewed).length;
   status(open ? "Saved " + name + " · " + open + " clips still unlabelled" : "Saved " + name + " · send it to the coordinator", Boolean(open));
 }
 // Build the review from the files the rater chose: clips by file name, order and earlier answers
 // from the worksheet in the folder, later answers from this browser's own storage.
+// Third person, browser only: rater_A.csv and rater_B.csv give the disagreements; an optional
+// adjudication.csv gives earlier decisions; later decisions come from this browser's own storage.
+async function openAdjudication(fileList) {
+  const clips = new Map(), sheets = new Map();
+  for (const file of fileList) {
+    const clip = /^(.+)\.mp4$/i.exec(file.name);
+    if (clip) clips.set(clip[1], file);
+    else if (/\.csv$/i.test(file.name)) sheets.set(file.name.toLowerCase(), file);
+  }
+  for (const name of ["rater_a.csv", "rater_b.csv"])
+    if (!sheets.has(name)) throw new Error("The file " + name.replace("_a", "_A").replace("_b", "_B") + " is not in what you chose. Pick the folder that contains rater_A.csv, rater_B.csv and candidate_clips.");
+  const sheetA = parseCsv(await sheets.get("rater_a.csv").text()), sheetB = parseCsv(await sheets.get("rater_b.csv").text());
+  const idsOf = (rows, name) => {
+    const ids = rows.map(row => (row.review_event_id || "").trim());
+    if (ids.some(id => !id) || new Set(ids).size !== ids.length) throw new Error(name + " has a blank or repeated review_event_id.");
+    return ids;
+  };
+  const order = idsOf(sheetA, "rater_A.csv"), idsB = idsOf(sheetB, "rater_B.csv");
+  const byId = new Map(sheetB.map(row => [row.review_event_id.trim(), row]));
+  if (order.length !== idsB.length || order.some(id => !byId.has(id)))
+    throw new Error("rater_A.csv and rater_B.csv do not hold the same clips (" + order.length + " and " + idsB.length + " rows). Use the two sheets of the same study.");
+  const rateOf = row => Object.fromEntries(CANDIDATE_FIELDS.slice(1).map(name => [name, (row[name] || "").trim()]));
+  const known = new Set(LABELS.map(label => label[0]));
+  const unfinished = [["A", sheetA], ["B", sheetB]].filter(([, rows]) => rows.some(row => !known.has((row.manual_label || "").trim()))).map(([x]) => x);
+  if (unfinished.length) throw new Error("Adjudication starts only when both raters have labelled every clip. Unfinished: rater " + unfinished.join(" and ") + ".");
+  const candidates = [];
+  sheetA.forEach(row => {
+    const id = row.review_event_id.trim(), first = rateOf(row), second = rateOf(byId.get(id));
+    if (first.manual_label !== second.manual_label)
+      candidates.push({review_event_id: id, manual_label: "", visible_start_s: "", visible_end_s: "", notes: "", ratings: [first, second]});
+  });
+  const agreed = order.length - candidates.length;
+  const missing = candidates.filter(item => !clips.has(item.review_event_id));
+  if (missing.length) throw new Error(missing.length + " of the " + candidates.length + " clips with disagreeing labels are missing from the folder (first: candidate_clips/" + missing[0].review_event_id + ".mp4).");
+  let hadSheet = false;
+  if (sheets.has("adjudication.csv")) {
+    const earlier = new Map(parseCsv(await sheets.get("adjudication.csv").text()).map(row => [(row.review_event_id || "").trim(), row]));
+    for (const item of candidates) {
+      const row = earlier.get(item.review_event_id);
+      if (row && known.has((row.manual_label || "").trim())) {
+        Object.assign(item, rateOf(row)); hadSheet = true;
+      }
+    }
+  }
+  let hash = 0;
+  for (const ch of candidates.map(item => item.review_event_id + item.ratings.map(r => r.manual_label).join("/")).concat(order.length).join("|"))
+    hash = (hash * 31 + ch.charCodeAt(0)) | 0;
+  local = {clips, urls: new Map(), order, key: "blink-rating:adjudicate:" + order.length + ":" + hash, unsent: {candidates: false, audit: false}};
+  let resumed = false;
+  try {
+    const kept = JSON.parse(localStorage.getItem(local.key) || "null");
+    if (kept) {
+      const earlier = new Map(kept.candidates.map(item => [item.review_event_id, item]));
+      for (const item of candidates) {
+        const old = earlier.get(item.review_event_id);
+        if (old && old.manual_label) Object.assign(item, Object.fromEntries(CANDIDATE_FIELDS.slice(1).map(name => [name, String(old[name] || "")])));
+      }
+      resumed = true;
+    }
+  } catch (error) {}
+  state = {mode: "adjudicate", rater: null, labels: LABELS, candidates, windows: [], agreed, browserOnly: true};
+  return {missing: [], resumed, hadSheet, adjudication: true};
+}
 async function openFolder(fileList, rater) {
+  if (rater === "adjudicate") return openAdjudication(fileList);
   const clips = new Map(), sheets = new Map();
   for (const file of fileList) {
     const clip = /^([CW]-[0-9a-f]{16})\.mp4$/i.exec(file.name);
@@ -428,6 +499,7 @@ async function saveCandidate() {
   await post("/api/candidate", {review_event_id: item.review_event_id, manual_label: item.manual_label || "",
     visible_start_s: item.visible_start_s, visible_end_s: item.visible_end_s, notes: item.notes});
   $("count").textContent = items().filter(isDone).length + " of " + items().length + " done";
+  if (state.mode === "adjudicate") headerLine();
   document.querySelectorAll("#strip button")[index[part]]?.classList.toggle("done", isDone(item));
 }
 function chooseLabel(label) {
@@ -530,15 +602,23 @@ window.addEventListener("beforeunload", event => {
 });
 $("export-candidates").addEventListener("click", () => exportWorksheet("candidates"));
 $("export-audit").addEventListener("click", () => exportWorksheet("audit"));
+$("export-adjudication").addEventListener("click", () => exportWorksheet("adjudication"));
 
 // ----------------------------------------------------------------- start
+function headerLine() {
+  const adjudicating = state.mode === "adjudicate";
+  $("who").textContent = adjudicating ?
+    "Adjudication · " + state.candidates.length + " disagreements, " + state.agreed + " clips already agreed" +
+      (local ? " · " + state.candidates.filter(item => item.manual_label).length + " of " + state.candidates.length + " done" : "") :
+    "Rater " + state.rater + " · work alone, do not compare labels" + (local ? " · clips stay on this computer" : "");
+}
 function begin() {
   const adjudicating = state.mode === "adjudicate";
   $("setup").hidden = true; $("tabs").hidden = false; $("workspace").hidden = false;
   $("exports").hidden = !local;
-  $("who").textContent = adjudicating ?
-    "Adjudication · " + state.candidates.length + " disagreements, " + state.agreed + " clips already agreed" :
-    "Rater " + state.rater + " · work alone, do not compare labels" + (local ? " · clips stay on this computer" : "");
+  $("export-candidates").hidden = $("export-audit").hidden = adjudicating;
+  $("export-adjudication").hidden = !adjudicating;
+  headerLine();
   $("panel-title").textContent = adjudicating ? "Choose the final label" : "Choose one label";
   $("tab-audit").hidden = adjudicating;
   $("labels").replaceChildren(...state.labels.map(([name, title, text], i) => {
@@ -564,7 +644,8 @@ async function chosen(input) {
     begin();
     const notes = [];
     if (found.resumed) notes.push("Continuing from where you stopped in this browser.");
-    if (!found.hadSheet) notes.push("No worksheet for rater " + rater + " was in the folder, so clips are shown in file-name order.");
+    if (found.adjudication) notes.push(state.candidates.length + " clips to settle, " + state.agreed + " already agreed.");
+    else if (!found.hadSheet) notes.push("No worksheet for rater " + rater + " was in the folder, so clips are shown in file-name order.");
     if (found.missing.length) notes.push(found.missing.length + " clips listed in the worksheet are missing from the folder.");
     status(notes.join(" ") || state.candidates.length + " candidate clips and " + state.windows.length + " audit windows loaded.",
       Boolean(found.missing.length));
@@ -586,7 +667,9 @@ async function chosen(input) {
   $("rater").addEventListener("change", () => {
     const ready = Boolean($("rater").value);
     $("folder").disabled = $("files").disabled = !ready;
-    $("setup-note").textContent = ready ? "Now choose the folder." : "Choose your letter first.";
+    $("setup-note").textContent = !ready ? "Choose your letter first." : $("rater").value === "adjudicate" ?
+      "Now choose the folder. It must contain rater_A.csv, rater_B.csv and the candidate_clips folder (adjudication.csv is optional)." :
+      "Now choose the folder.";
   });
   $("folder").addEventListener("change", event => chosen(event.target));
   $("files").addEventListener("change", event => chosen(event.target));
