@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#102a30">
   <meta name="description" content="Explore developing eye-closure events using a local camera, video file, or illustrative signal.">
   <title>Blink Study · Eye-closure monitor</title>
-  <link rel="stylesheet" href="./study.css?v=5">
+  <link rel="stylesheet" href="./study.css?v=6">
 </head>
 <body>
   <header class="mast"><div class="wrap mast-inner">
@@ -24,6 +24,17 @@
             <label><input type="radio" name="source" value="file"><span>Video file</span></label>
           </fieldset>
         </div>
+        <div class="method-bar">
+          <div class="kicker" id="method-title">Detection method</div>
+          <div class="source-switch method-switch" role="radiogroup" aria-labelledby="method-title">
+            <label><input type="radio" name="method" value="rule" checked><span>No model: rule only</span></label>
+            <label><input type="radio" name="method" value="lr" disabled><span>Logistic regression</span></label>
+            <label><input type="radio" name="method" value="rf" disabled><span>Random forest</span></label>
+            <label><input type="radio" name="method" value="svm" disabled><span>SVM (RBF)</span></label>
+            <label><input type="radio" name="method" value="hgb" disabled><span>Gradient boosting</span></label>
+          </div>
+          <p class="method-line" id="method-line" aria-live="polite"></p>
+        </div>
         <div class="stage" id="stage">
           <canvas id="illustration" aria-label="Schematic eye showing an illustrative closure"></canvas>
           <div id="footage" hidden><video id="video" playsinline muted></video><canvas id="overlay" aria-hidden="true"></canvas></div>
@@ -40,7 +51,7 @@
           <div class="plots-head"><h3>Live traces</h3><p class="sub" id="trace-sub">Eye aspect ratio and closure state over the last eight seconds</p></div>
           <div class="chart chart-ear"><canvas id="trace" role="img" aria-label="Rolling plot of eye aspect ratio versus time, with dashed close and reopen thresholds"></canvas></div>
           <div class="chart chart-state"><canvas id="states" role="img" aria-label="Rolling strip showing when the eyes were closed; flagged and long closures are red"></canvas></div>
-          <ul class="legend" aria-hidden="true"><li><i class="sw closed"></i>Closure</li><li><i class="sw flagged"></i>Flagged or long closure</li><li><i class="sw tick"></i>Model checkpoint</li><li><i class="sw gap"></i>Tracking lost</li></ul>
+          <ul class="legend" aria-hidden="true"><li><i class="sw closed"></i>Closure</li><li><i class="sw flagged"></i>Flagged or long closure</li><li><i class="sw tick"></i>Checkpoint</li><li><i class="sw gap"></i>Tracking lost</li></ul>
         </div>
         <div class="transport"><div class="actions">
           <button type="button" class="primary" id="start">Play example</button>
@@ -55,6 +66,7 @@
         <div class="readout-body"><div class="kicker">Current state</div>
           <div id="phase" class="phase">Ready</div>
           <p class="phase-detail" id="phase-detail">Play the example to follow a short blink and a longer closure.</p>
+          <p class="method-readout" id="method-readout"></p>
           <div class="elapsed"><span>Closure elapsed</span><strong id="elapsed">—</strong></div>
           <div class="checkpoint" aria-label="Progress through observation checkpoints"><div id="checkpoint-fill"></div></div>
           <div class="tick-labels" aria-hidden="true"><span>0.00</span><span>0.20</span><span>0.40</span><span>0.60</span><span>0.80 s</span></div>
@@ -74,7 +86,7 @@
           <div><dt>Time analysed</dt><dd id="sum-time">—</dd></div>
           <div><dt>Closures detected</dt><dd id="sum-count">—</dd></div>
           <div><dt>Closures per minute</dt><dd id="sum-rate">—</dd></div>
-          <div><dt>Flagged by model</dt><dd id="sum-flagged">—</dd></div>
+          <div><dt>Flagged at checkpoint</dt><dd id="sum-flagged">—</dd></div>
           <div><dt>Long closures <span class="unit">≥ 0.85 s</span></dt><dd id="sum-long">—</dd></div>
           <div><dt>Longest closure</dt><dd id="sum-longest">—</dd></div>
           <div><dt>Time with eyes closed</dt><dd id="sum-closed">—</dd></div>
@@ -82,16 +94,14 @@
         </dl>
         <div class="log-wrap" tabindex="0" role="region" aria-label="Closure event log, scrollable">
           <table class="log"><caption class="sr-only">Completed closures, newest first</caption>
-            <thead><tr><th scope="col">Onset</th><th scope="col">Duration</th><th scope="col">Score</th><th scope="col">Decision</th></tr></thead>
+            <thead><tr><th scope="col">Onset</th><th scope="col">Duration</th><th scope="col">Method</th><th scope="col">Score</th><th scope="col">Decision</th></tr></thead>
             <tbody id="log-body"></tbody></table>
         </div>
         <p id="sr-status" class="sr-only" aria-live="polite"></p>
       </section>
-      <section class="model-panel" aria-labelledby="model-title"><div class="panel-top"><h2 id="model-title">Event classifier</h2></div>
-        <div class="model-body"><strong id="model-name">Timing preview</strong>
-          <p id="model-description">Load a model exported by the study notebook to see its decision and score.</p>
-          <button type="button" class="secondary" id="load-model">Load model JSON</button><button type="button" class="plain" id="unload-model" hidden>Remove</button>
-          <input id="model-file" type="file" accept=".json,application/json" hidden>
+      <section class="model-panel" aria-labelledby="model-title"><div class="panel-top"><h2 id="model-title">Active method</h2></div>
+        <div class="model-body"><strong id="model-name">Rule only</strong>
+          <p id="model-description"></p>
           <p id="model-status" aria-live="polite" hidden></p>
           <p id="last-decision" hidden></p>
         </div>
@@ -99,6 +109,6 @@
     </div>
     <footer><p>Camera and video frames are processed in this browser. Landmark tracking downloads Google MediaPipe on first use.</p><p>Research demonstration for use while stationary.</p><p>Not a medical or safety device. <span id="build" class="build"></span></p></footer>
   </main>
-  <script type="module" src="./app.mjs?v=5"></script>
+  <script type="module" src="./app.mjs?v=6"></script>
 </body>
 </html>

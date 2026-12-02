@@ -1,10 +1,10 @@
 // The host lets browsers keep scripts for ten minutes. Each release changes this number here and in
 // index.html, so a phone can never pair a new page with an old script.
-import {EventMonitor} from "./monitor.mjs?v=5";
-import {faceRatios, exampleRatios, EXAMPLE_SECONDS, OUTLINES, MOUTH_POINTS} from "./signals.mjs?v=5";
-import {drawEye, drawTrace, drawClosures} from "./plots.mjs?v=5";
-import {ForeheadPulse} from "./forehead.mjs?v=5";
-const BUILD = "5";
+import {EventMonitor} from "./monitor.mjs?v=6";
+import {faceRatios, exampleRatios, EXAMPLE_SECONDS, OUTLINES, MOUTH_POINTS} from "./signals.mjs?v=6";
+import {drawEye, drawTrace, drawClosures} from "./plots.mjs?v=6";
+import {ForeheadPulse} from "./forehead.mjs?v=6";
+const BUILD = "6";
 
 const $ = id => document.getElementById(id);
 const SDK = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.21";
@@ -15,9 +15,15 @@ const EMPTY_HELP = {
   camera:["Camera preview", "Face the camera in steady light, then start capture."],
   file:["Video preview", "Choose a video showing one face. Playback stays on your device."]
 };
-let source = "example", model = null, defaultModel = null, customModel = false;
+// Detection methods. Order and labels are fixed; the numbers and models come from models.json.
+// Each entry: id, label in the selector, short name for the log and CSV.
+const METHODS = [["rule", "No model: rule only", "Rule only"], ["lr", "Logistic regression"],
+  ["rf", "Random forest"], ["svm", "SVM (RBF)"], ["hgb", "Gradient boosting"]];
+const FALLBACK_TICKS = 3;   // checkpoint of the rule when models.json could not be loaded
+let source = "example", method = "rule";
+let catalog = {ticks:FALLBACK_TICKS, rule:null, models:new Map(), version:0};
 let loadingDefault = true;
-let monitor = new EventMonitor(null);
+let monitor = new EventMonitor(null, {rule:FALLBACK_TICKS, label:"Rule only"});
 let active = false, generation = 0, animation = null, stream = null, detector = null, objectUrl = null;
 let rows = [], now = 0, lastEar = .325, showPreview = true;
 let scoredThisEvent = false;
@@ -59,24 +65,27 @@ const FRAME_STEP = 0.1;
 const LONG_CLOSURE = 0.85;
 class SessionLog {
   constructor() {this.reset();}
-  reset() {this.done = []; this.current = null; this.lost = 0; this.t = 0; this.hasModel = false;}
-  update(t, state, model) {
+  reset() {this.done = []; this.current = null; this.lost = 0; this.t = 0;}
+  update(t, state) {
     const events = [];
-    this.t = t; this.hasModel = Boolean(model);
+    this.t = t;
     if (state.phase === "tracking lost") this.lost += FRAME_STEP;
     if (state.phase === "closure") {
       if (!this.current) {
-        this.current = {onset:t, elapsed:0, score:null, flagged:false, long:false, checkpoint:null};
+        // The monitor keeps one method for the whole closure, so the first frame names it.
+        this.current = {onset:t, elapsed:0, score:null, flagged:false, long:false, checkpoint:null,
+          decided:false, kind:state.kind, method:state.method, horizon:state.horizon};
         events.push("start");
       }
       const c = this.current;
       c.elapsed = Number.isFinite(state.elapsed) ? state.elapsed : 0;
-      if (Number.isFinite(state.score) && c.score === null) {
-        c.score = state.score;
+      if (state.decided && !c.decided) {
+        c.decided = true;
+        c.score = Number.isFinite(state.score) ? state.score : null;
         c.checkpoint = c.onset + (Number.isFinite(state.horizon) ? state.horizon : c.elapsed);
         events.push("checkpoint");
       }
-      if (model && state.decision === "flagged" && !c.flagged) {c.flagged = true; events.push("flagged");}
+      if (state.decision === "flagged" && !c.flagged) {c.flagged = true; events.push("flagged");}
       if (!c.long && c.elapsed >= LONG_CLOSURE - 1e-8) {c.long = true; events.push("long");}
     } else if (this.current) {
       this.close(false); events.push("end");
@@ -87,9 +96,9 @@ class SessionLog {
     const c = this.current; this.current = null;
     if (!c) return null;
     c.duration = c.elapsed + FRAME_STEP; c.end = c.onset + c.duration; c.cut = cut;
-    const byModel = c.flagged ? "Flagged" : c.score !== null ? "Below threshold" :
-      cut ? "Session ended" : this.hasModel ? "Reopened early" : "No model";
-    c.decision = c.long ? (c.flagged ? "Flagged · long closure" : "Long closure") : byModel;
+    const byMethod = c.flagged ? (c.kind === "rule" ? "Flagged · still closed at " + c.horizon.toFixed(1) + " s" : "Flagged") :
+      c.decided ? "Below threshold" : cut ? "Session ended" : c.kind === "timing" ? "No method" : "Reopened early";
+    c.decision = c.long ? (c.flagged ? "Flagged · long closure" : "Long closure") : byMethod;
     this.done.push(c);
     return c;
   }
@@ -101,14 +110,22 @@ class SessionLog {
   count() {return this.done.length + (this.current ? 1 : 0);}
 }
 let log = new SessionLog();
-let previewCache = {model:undefined, closures:[]};
+// The example preview is replayed through the selected method, so switching shows its effect at once.
+let previewCache = {key:"", closures:[]};
 function previewClosures() {
-  if (previewCache.model !== model) {
-    const m = new EventMonitor(model), l = new SessionLog();
-    for (const [t, ear, mar] of previewRows) l.update(t, m.step(t, ear, mar), model);
-    previewCache = {model, closures:l.list()};
+  const key = method + ":" + catalog.version;
+  if (previewCache.key !== key) {
+    const spec = methodSpec(method), m = new EventMonitor(spec.model, spec.opts), l = new SessionLog();
+    for (const [t, ear, mar] of previewRows) l.update(t, m.step(t, ear, mar));
+    previewCache = {key, closures:l.list()};
   }
   return previewCache.closures;
+}
+// What the monitor needs for a method: a model payload, or the rule's checkpoint.
+function methodSpec(key) {
+  const entry = catalog.models.get(key), row = METHODS.find(m => m[0] === key);
+  const label = row[2] || row[1];
+  return entry ? {model:entry.payload, opts:{label}} : {model:null, opts:{rule:catalog.ticks, label:METHODS[0][2]}};
 }
 const clock = seconds => {
   const s = Math.max(0, Math.floor(seconds));
@@ -147,7 +164,7 @@ function updateSummary() {
   const longest = list.reduce((m, c) => Math.max(m, c.duration), 0);
   $("sum-time").textContent = t.toFixed(1) + " s";
   $("sum-count").textContent = String(list.length);
-  $("sum-flagged").textContent = model ? String(flagged) : "—";
+  $("sum-flagged").textContent = String(flagged);
   $("sum-long").textContent = String(list.filter(c => c.long).length);
   $("sum-closed").textContent = t > 0 ? (100 * Math.min(1, list.reduce((sum, c) => sum + c.duration, 0) / t)).toFixed(1) + " %" : "—";
   $("sum-longest").textContent = list.length ? longest.toFixed(2) + " s" : "—";
@@ -164,12 +181,13 @@ function renderLog() {
   body.replaceChildren();
   if (!log.done.length) {
     const row = body.insertRow(), cell = row.insertCell();
-    cell.colSpan = 4; cell.className = "empty"; cell.textContent = "No closures yet.";
+    cell.colSpan = 5; cell.className = "empty"; cell.textContent = "No closures yet.";
   }
   for (const c of [...log.done].reverse()) {
     const row = body.insertRow();
     row.insertCell().textContent = timestamp(c.onset);
     row.insertCell().textContent = c.duration.toFixed(2) + " s";
+    row.insertCell().textContent = c.method;
     row.insertCell().textContent = c.score === null ? "—" : c.score.toFixed(3);
     const decision = row.insertCell();
     decision.textContent = c.decision; if (c.flagged || c.long) decision.className = "flag";
@@ -227,9 +245,11 @@ function idleMeasurements() {
   $("checkpoint-fill").style.width = "0";
   $("pulse-bpm").textContent = "—";
   $("pulse-status").textContent = "Experimental forehead estimate from a 30-second window. The eye classifier uses facial geometry.";
+  showMethod();
 }
 function clearTrace() {
-  monitor = new EventMonitor(model);
+  const spec = methodSpec(method);
+  monitor = new EventMonitor(spec.model, spec.opts);
   rows = []; now = 0; lastEar = .325; showPreview = false;
   scoredThisEvent = false;
   log = new SessionLog();
@@ -242,16 +262,17 @@ function clearTrace() {
 }
 function readout(state, ear, mar) {
   const phase = String(state.phase).toLowerCase();
-  const flagged = Boolean(model) && state.decision === "flagged";
+  const flagged = state.decision === "flagged", rule = state.kind === "rule";
   const long = phase === "closure" && Number.isFinite(state.elapsed) && state.elapsed >= LONG_CLOSURE - 1e-8;
   const labels = {open:"Eyes open", closure:"Closure in progress", "tracking lost":"Tracking lost", waiting:"Waiting"};
   $("phase").textContent = long ? "Long closure" : flagged && phase === "closure" ? "Flagged closure" : (labels[phase] || state.phase);
   $("phase").className = "phase" + (flagged || long ? " flagged" : phase === "open" ? " tracking" : "");
   let detail = "Tracking eye aperture between closures.";
   if (phase === "closure") {
-    detail = model ? "Waiting for the model’s observation checkpoint." : "Timing this closure. Load a classifier for a model decision.";
-    if (Number.isFinite(state.score)) detail = flagged ?
-      "The score reached the model’s validation-selected threshold." : "The score is below the model’s selected threshold.";
+    detail = rule ? "Waiting for the " + state.horizon.toFixed(1) + " s checkpoint." :
+      state.kind === "model" ? "Waiting for the model’s observation checkpoint." : "Timing this closure.";
+    if (state.decided) detail = rule ? "The eyes are still closed at the checkpoint, so the rule flags this closure." :
+      flagged ? "The score reached the model’s validation-selected threshold." : "The score is below the model’s selected threshold.";
     if (long) detail = "Eyes closed for at least " + LONG_CLOSURE.toFixed(2) + " s. This warning does not depend on the model.";
   } else if (phase === "tracking lost" || ear === null) {
     detail = "A valid eye and mouth measurement is required to continue.";
@@ -264,21 +285,25 @@ function readout(state, ear, mar) {
   $("checkpoint-fill").style.width = Math.min(100, elapsed / .8 * 100) + "%";
   $("ear").textContent = ear === null ? "—" : ear.toFixed(3);
   $("mar").textContent = mar === null ? "—" : mar.toFixed(3);
-  $("score").textContent = model && Number.isFinite(state.score) ? state.score.toFixed(3) : "—";
-  if (phase !== "closure" || !Number.isFinite(state.score)) scoredThisEvent = false;
-  if (!scoredThisEvent && model && phase === "closure" && Number.isFinite(state.score)) {
+  $("score").textContent = Number.isFinite(state.score) ? state.score.toFixed(3) : "—";
+  // Name the method; if it was changed during this closure, say which one decides it.
+  const chosen = methodSpec(method).opts.label;
+  $("method-readout").textContent = "Method: " + (phase === "closure" && state.method && state.method !== chosen ?
+    state.method + " for this closure, " + chosen + " from the next" : chosen);
+  if (phase !== "closure" || !state.decided) scoredThisEvent = false;
+  if (!scoredThisEvent && phase === "closure" && state.decided) {
     scoredThisEvent = true;
     const when = Number.isFinite(state.horizon) ? state.horizon : elapsed;
     $("last-decision").hidden = false;
-    $("last-decision").textContent = "Latest decision at " + timestamp(now) + " · " +
-      (flagged ? "flagged" : "below threshold") + " · score " + state.score.toFixed(3) +
-      " at " + when.toFixed(2) + " s.";
+    $("last-decision").textContent = "Latest decision at " + timestamp(now) + " · " + state.method + " · " + (rule ?
+      "flagged · still closed at " + when.toFixed(2) + " s." :
+      (flagged ? "flagged" : "below threshold") + " · score " + state.score.toFixed(3) + " at " + when.toFixed(2) + " s.");
   }
 }
 function observe(t, ear, mar) {
   const state = monitor.step(t, ear, mar);
   rows.push([t, ear, mar]); now = t;
-  const events = log.update(t, state, model);
+  const events = log.update(t, state);
   if (ear !== null) lastEar = ear;
   $("timecode").textContent = timestamp(t);
   $("download").disabled = false;
@@ -316,7 +341,7 @@ function finish(message = "") {
   }
   if (wasActive && rows.length) {
     const flagged = log.done.filter(c => c.flagged).length, long = log.done.filter(c => c.long).length;
-    announce("Session finished. " + log.done.length + " closures" + (model ? ", " + flagged + " flagged by the model" : "") + ", " + long + " long.");
+    announce("Session finished. " + log.done.length + " closures" + ", " + flagged + " flagged, " + long + " long.");
   }
   releaseMedia(); showStage();
   startButton.disabled = loadingDefault; startButton.textContent = BUTTON_NAMES[source];
@@ -506,33 +531,69 @@ async function start(file = null) {
     notice(reason || ("Unable to start " + stageName + ". " + error.message));
   }
 }
-function applyModel(data, label) {
-  const checked = new EventMonitor(data);
-  if (active) finish("Model changed · restart capture");
-  model = data;
-  clearTrace(); monitor = checked; draw();
+const pct = x => (100 * x).toFixed(0) + " %";
+// Name the selected method and describe it, with every figure taken from models.json.
+function showMethod() {
+  const label = methodSpec(method).opts.label, entry = catalog.models.get(method);
+  const rates = entry ? entry.cv : catalog.rule;
+  let line = rates && Number.isFinite(rates.sensitivity) && Number.isFinite(rates.specificity) ?
+    "Cross-validation: sensitivity " + pct(rates.sensitivity) + ", specificity " + pct(rates.specificity) + "." :
+    "Cross-validation figures are unavailable.";
+  if (entry && entry.deep_closure_check === false) line += " May stay silent on very deep closures.";
+  $("method-line").textContent = line;
+  $("method-readout").textContent = "Method: " + label;
   $("model-name").textContent = label;
-  $("model-description").textContent = model ?
-    model.family + " · " + (model.horizon_ticks / 10).toFixed(2) + " s checkpoint · threshold " +
-      model.threshold.toFixed(3) + ". Scores apply to ongoing closures." :
-    "Load a model exported by the study notebook to see its decision and score.";
-  $("unload-model").hidden = !customModel;
+  $("model-description").textContent = entry ?
+    entry.payload.family + " · " + (entry.payload.horizon_ticks / 10).toFixed(1) + " s checkpoint · threshold " +
+      entry.payload.threshold.toFixed(3) + ". Scores apply to ongoing closures." :
+    "Flags a closure that is still in progress at the " + (catalog.ticks / 10).toFixed(1) +
+      " s checkpoint. No model is scored.";
 }
-async function loadDefault() {
+// A change applies from the next closure: the monitor finishes the closure in progress with the
+// method it started with, and neither the summary nor the event log is touched.
+function selectMethod(key) {
+  method = key;
+  const spec = methodSpec(key);
+  monitor.retarget(spec.model, spec.opts);
+  showMethod(); draw();
+}
+async function loadMethods() {
+  const status = $("model-status");
   try {
     // AbortSignal.timeout is missing before iOS 16, so the ten-second limit uses a plain controller.
     const limit = new AbortController(), timer = setTimeout(() => limit.abort(), 10000);
-    const response = await fetch("./model.json",{cache:"no-cache",signal:limit.signal}).finally(() => clearTimeout(timer));
-    if (!response.ok) return;
+    const response = await fetch("./models.json?v=" + BUILD, {cache:"no-cache", signal:limit.signal}).finally(() => clearTimeout(timer));
+    if (!response.ok) throw new Error("HTTP " + response.status);
     const data = await response.json();
-    new EventMonitor(data);
-    defaultModel = data;
-    if (!customModel && !active && !rows.length) {
-      applyModel(data,"Development model");
-      selectSource(source);
+    if (!data || data.schema !== "blink-study-models-1" || !Number.isInteger(data.checkpoint_ticks) ||
+        data.checkpoint_ticks < 1 || data.checkpoint_ticks > 8 || !Array.isArray(data.models)) {
+      throw new Error("not a compatible models file");
     }
+    const models = new Map(), skipped = [];
+    for (const m of data.models) {
+      if (!m || m.id === "rule" || !METHODS.some(row => row[0] === m.id)) continue;
+      try {
+        new EventMonitor(m.payload);   // validates the payload
+        if (m.payload.horizon_ticks !== data.checkpoint_ticks) throw new Error("checkpoint differs");
+        models.set(m.id, m);
+      } catch {skipped.push(m.id);}
+    }
+    catalog = {ticks:data.checkpoint_ticks, rule:data.rule || null, models, version:catalog.version + 1};
+    document.querySelectorAll('input[name="method"]').forEach(input => {
+      input.disabled = input.value !== "rule" && !models.has(input.value);
+    });
+    if (skipped.length) {
+      status.hidden = false;
+      status.textContent = "Some methods could not be loaded and are unavailable: " + skipped.join(", ") + ".";
+    }
+    const spec = methodSpec(method);
+    monitor.retarget(spec.model, spec.opts);
+    showMethod(); draw();
   } catch (error) {
-    console.info("Development model unavailable", error.message);
+    console.info("models.json unavailable", error.message);
+    const message = "Detection methods could not be loaded (" + error.message + "). Only the rule-only method is available.";
+    status.hidden = false; status.textContent = message;
+    notice(message);
   }
 }
 document.querySelectorAll('input[name="source"]').forEach(input => {
@@ -551,24 +612,8 @@ $("video-file").addEventListener("change", event => {
   const file = event.target.files[0];event.target.value = "";
   if (file) start(file);
 });
-$("load-model").addEventListener("click", () => $("model-file").click());
-$("model-file").addEventListener("change", async event => {
-  const file = event.target.files[0];event.target.value = "";
-  if (!file) return;
-  try {
-    const data = JSON.parse(await file.text());
-    new EventMonitor(data);
-    customModel = true; applyModel(data, file.name);
-    $("model-status").hidden = true;
-    selectSource(source);
-  } catch (error) {
-    $("model-status").hidden = false;
-    $("model-status").textContent = "Could not use this model. " + error.message;
-  }
-});
-$("unload-model").addEventListener("click", () => {
-  customModel = false; applyModel(defaultModel, defaultModel ? "Development model" : "Timing preview");
-  $("model-status").hidden = true; selectSource(source);
+document.querySelectorAll('input[name="method"]').forEach(input => {
+  input.addEventListener("change", () => {if (input.checked) selectMethod(input.value);});
 });
 $("download").addEventListener("click", () => {
   if (!rows.length) return;
@@ -580,13 +625,14 @@ $("download").addEventListener("click", () => {
 $("download-events").addEventListener("click", () => {
   if (!log.done.length) return;
   const label = source === "example" ? "synthetic_example" : source;
-  const csv = "onset_s,duration_s,checkpoint_s,score,decision,source\r\n" + log.done.map(c =>
+  const csv = "onset_s,duration_s,checkpoint_s,score,decision,source,method\r\n" + log.done.map(c =>
     [c.onset.toFixed(3), c.duration.toFixed(3), c.checkpoint === null ? "" : c.checkpoint.toFixed(3),
-     c.score === null ? "" : c.score.toFixed(4), c.decision, label].join(",")).join("\r\n") + "\r\n";
+     c.score === null ? "" : c.score.toFixed(4), c.decision, label, c.method].join(",")).join("\r\n") + "\r\n";
   csvDownload("blink-study-events-" + source + ".csv", csv);
 });
 window.addEventListener("pagehide", () => finish());
 new ResizeObserver(draw).observe(document.querySelector(".workspace"));
 selectSource("example");
 $("build").textContent = "Version " + BUILD + ".";
-loadDefault().finally(() => {loadingDefault = false; if (!active) startButton.disabled = false;});
+showMethod();
+loadMethods().finally(() => {loadingDefault = false; if (!active) startButton.disabled = false;});

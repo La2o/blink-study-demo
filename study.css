@@ -112,3 +112,11 @@ footer {display:flex;align-items:flex-start;justify-content:space-between;gap:20
 @media(max-width:730px){.wrap{padding-inline:15px}.workspace{grid-template-columns:1fr;gap:12px}.stage{aspect-ratio:1.9}.intro{padding:24px 1px 20px}.mast-inner{height:54px}.readout-body{padding:14px 17px}.phase-detail{min-height:0}.elapsed{margin-top:15px}.tick-labels{margin-bottom:11px}.transport{padding-inline:14px}footer{display:block}footer p:last-child{text-align:left}footer p+p{margin:5px 0 0}.panel-top{min-height:56px}.model-panel .panel-top,.readout .panel-top{min-height:48px}.chart-ear{height:132px}.chart-state{height:86px}.plots{padding-inline:8px}.stats>div{padding:9px 14px}.log th,.log td{padding-inline:12px}}
 @media(max-width:420px){.course{font-size:.72rem}.source-switch span{font-size:.8rem;padding:5px}.panel-top{gap:6px}.stage{aspect-ratio:1.67}.stage-label{top:9px;left:9px}.timecode{bottom:9px;right:9px}.transport-info{font-size:.75rem}.wrap{padding-inline:10px}.stats{grid-template-columns:repeat(2,minmax(0,1fr))}.hud-chips{right:9px;top:9px}.hud-banner{left:9px;bottom:9px;font-size:.8rem;padding:8px 9px}.chip{font-size:.74rem;padding:6px 7px}.log th,.log td{padding-inline:8px}.exports{justify-content:flex-start}.identity{gap:.6rem}}
 @media(max-width:920px){.stats{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.method-bar {padding:12px 20px 4px}
+.method-bar .kicker {margin-bottom:6px}
+.method-switch {flex-wrap:wrap;gap:2px}
+.method-switch input:disabled,.method-switch input:disabled+span {cursor:not-allowed}
+.method-switch input:disabled+span {opacity:.45}
+.method-line {margin:8px 0 0;color:var(--muted);font-size:.88rem;line-height:1.4;min-height:1.4em}
+.method-readout {margin:0 0 6px;color:var(--ink);font-size:.88rem;font-weight:600;line-height:1.4}
+@media(max-width:730px){.method-bar{padding:12px 14px 4px}}

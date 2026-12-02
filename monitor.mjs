@@ -51,11 +51,28 @@ function features(samples,pre){
     ear_change:e[e.length-1]-e[0],ear_drop:pre-lo,ear_range:hi-lo,mar_change:m[m.length-1]-m[0],mar_onset:m[0]};
 }
 export class EventMonitor {
-  constructor(model=null){
+  // model: a validated payload, or null. With model null, opts.rule (checkpoint in ticks of 0.1 s)
+  // selects the rule-only method: a closure still in progress at the checkpoint is flagged and
+  // nothing is scored. With neither, closures are only timed. opts.label names the method.
+  constructor(model=null,opts={}){
     if(model!==null) validate(model);
-    this.model=model;
     this.last=null;
+    this.next=null;
+    this.set(model,opts);
     this.clear();
+  }
+  set(model,opts){
+    this.model=model;
+    const r=opts.rule;
+    this.ruleTicks=model===null&&Number.isInteger(r)&&r>=1&&r<=8?r:null;
+    this.label=opts.label||"";
+    this.horizon=model?model.horizon_ticks/10:this.ruleTicks===null?null:this.ruleTicks/10;
+  }
+  // Change method. A closure in progress keeps the method it started with; the new one applies
+  // from the next closure.
+  retarget(model,opts={}){
+    if(model!==null) validate(model);
+    this.next={model,opts};
   }
   // armed: the previous usable frame was open, so the next closing frame is an observed onset.
   // unseen: a closure was already under way at the first usable frame; its onset is unknown,
@@ -65,7 +82,9 @@ export class EventMonitor {
     if(!Number.isFinite(t)) throw new Error("Invalid frame timestamp.");
     if(this.last!==null&&(t<=this.last||t-this.last>.150001))this.clear();
     this.last=t;
-    const state={phase:"waiting",elapsed:0,score:null,decision:"observing",horizon:this.model?this.model.horizon_ticks/10:null};
+    if(this.next&&!this.active){const n=this.next;this.next=null;this.set(n.model,n.opts);}
+    const state={phase:"waiting",elapsed:0,score:null,decision:"observing",horizon:this.horizon,
+      kind:this.model?"model":this.ruleTicks!==null?"rule":"timing",method:this.label,decided:false};
     if(!Number.isFinite(e)||!Number.isFinite(m)||e<.05||e>.8||m<.05||m>3){
       this.clear();return {...state,phase:"tracking lost"};
     }
@@ -75,7 +94,7 @@ export class EventMonitor {
         const sorted=[...this.history].sort((a,b)=>a-b);
         const mid=Math.floor(sorted.length/2);
         const pre=sorted.length%2?sorted[mid]:(sorted[mid-1]+sorted[mid])/2;
-        this.active={start:t,pre,samples:[],attempted:false,score:null};
+        this.active={start:t,pre,samples:[],attempted:false,score:null,flag:false};
       }else this.unseen=true;
     }
     if(this.active){
@@ -96,8 +115,12 @@ export class EventMonitor {
           a.attempted=true;a.samples=[];
         }
       }
+      else if(!a.attempted && this.ruleTicks!==null && state.elapsed+1e-8>=state.horizon){
+        a.attempted=true;a.flag=true;   // still closed at the checkpoint
+      }
       state.score=a.score;
-      if(a.score!==null && a.score>=this.model.threshold-1e-12)state.decision="flagged";
+      state.decided=a.flag||a.score!==null;
+      if(a.flag||(a.score!==null && a.score>=this.model.threshold-1e-12))state.decision="flagged";
     }else{
       state.phase=this.unseen?"waiting":"open";
     }
