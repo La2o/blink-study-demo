@@ -20,10 +20,15 @@ export function faceRatios(landmarks, width, height) {
   return ear >= .05 && ear <= .8 && mar >= .05 && mar <= 3 ? [ear, mar] : [null, null];
 }
 
-export const EXAMPLE_SECONDS = 18;
-const CLOSURES = [[2.0, .24], [5.2, .93], [9.7, .32], [13.2, 1.16], [16.1, .20]];
+// A drawing, not a recording. The first 18 s show single closures; the rest, drawn so the minute readout can
+// fill (one result at 60 s, one at 70 s), has blinks that get longer and eyes that droop from 30 s.
+export const EXAMPLE_SECONDS = 70;
+const CLOSURES = [[2.0, .24], [5.2, .93], [9.7, .32], [13.2, 1.16], [16.1, .20],
+  [19.5, .22], [23.0, .26], [26.8, .30], [30.5, .45], [34.0, .28], [37.2, .70], [40.6, .32], [43.5, 1.25],
+  [47.4, .40], [50.2, .85], [53.6, .30], [56.0, 1.6], [59.4, .50], [62.3, 1.1], [65.5, .40], [67.6, 1.4]];
 export function exampleRatios(t) {
   let ear = .325 + .005 * Math.sin(3.7 * t) + .002 * Math.sin(9 * t);
+  if (t > 30) ear -= .02 * Math.min(1, (t - 30) / 30);
   for (const [start, duration] of CLOSURES) {
     if (t >= start && t <= start + duration) {
       const ramp = Math.min(.15, duration / 2);

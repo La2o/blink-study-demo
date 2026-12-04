@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#102a30">
   <meta name="description" content="Explore developing eye-closure events using a local camera, video file, or illustrative signal.">
   <title>Blink Study · Eye-closure monitor</title>
-  <link rel="stylesheet" href="./study.css?v=6">
+  <link rel="stylesheet" href="./study.css?v=7">
 </head>
 <body>
   <header class="mast"><div class="wrap mast-inner">
@@ -58,7 +58,7 @@
           <button type="button" class="secondary" id="use-camera">Use my camera</button>
           <button type="button" class="secondary" id="stop" hidden>Stop</button>
           <input type="file" id="video-file" accept="video/*" hidden>
-        </div><span id="transport-info" class="transport-info">Synthetic trace · 18 s</span></div>
+        </div><span id="transport-info" class="transport-info">Synthetic trace · 70 s</span></div>
         <p id="notice" class="notice" aria-live="polite" hidden></p>
       </section>
       <aside class="readout" aria-labelledby="event-title">
@@ -99,6 +99,32 @@
         </div>
         <p id="sr-status" class="sr-only" aria-live="polite"></p>
       </section>
+      <div class="side-stack">
+      <section class="state-panel" aria-labelledby="state-title"><div class="panel-top">
+        <div><h2 id="state-title">Last minute</h2><p class="sub">Alert or drowsy, judged on one minute of eye signal</p></div>
+      </div>
+        <div class="state-body">
+          <div class="state-group"><div class="kicker" id="state-noml">Without ML</div>
+            <div class="source-switch method-switch" role="radiogroup" aria-labelledby="state-noml">
+              <label><input type="radio" name="state-method" value="r2" checked disabled><span>Long closure (R2)</span></label>
+              <label><input type="radio" name="state-method" value="r1" disabled><span>PERCLOS (R1)</span></label>
+            </div></div>
+          <div class="state-group"><div class="kicker" id="state-ml">With ML</div>
+            <div class="source-switch method-switch" role="radiogroup" aria-labelledby="state-ml">
+              <label><input type="radio" name="state-method" value="lr" disabled><span>Logistic regression</span></label>
+              <label><input type="radio" name="state-method" value="rf" disabled><span>Random forest</span></label>
+              <label><input type="radio" name="state-method" value="svm" disabled><span>SVM (RBF)</span></label>
+              <label><input type="radio" name="state-method" value="hgb" disabled><span>Gradient boosting</span></label>
+            </div></div>
+          <p class="state-rule" id="state-rule"></p>
+          <div class="state-result" id="state-result" data-kind="none">—</div>
+          <p class="state-detail" id="state-detail"></p>
+          <div class="state-progress" id="state-progress" aria-hidden="true"><i id="state-fill"></i></div>
+          <p class="state-window" id="state-window"></p>
+          <p class="state-cv" id="state-cv"></p>
+          <p class="state-note" id="state-note">Research prototype, learned from volunteers filmed at home on 10 frames/s video. Not a safety device.</p>
+        </div>
+      </section>
       <section class="model-panel" aria-labelledby="model-title"><div class="panel-top"><h2 id="model-title">Active method</h2></div>
         <div class="model-body"><strong id="model-name">Rule only</strong>
           <p id="model-description"></p>
@@ -106,9 +132,10 @@
           <p id="last-decision" hidden></p>
         </div>
       </section>
+      </div>
     </div>
     <footer><p>Camera and video frames are processed in this browser. Landmark tracking downloads Google MediaPipe on first use.</p><p>Research demonstration for use while stationary.</p><p>Not a medical or safety device. <span id="build" class="build"></span></p></footer>
   </main>
-  <script type="module" src="./app.mjs?v=6"></script>
+  <script type="module" src="./app.mjs?v=7"></script>
 </body>
 </html>

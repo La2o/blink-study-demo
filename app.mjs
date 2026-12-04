@@ -1,10 +1,11 @@
 // The host lets browsers keep scripts for ten minutes. Each release changes this number here and in
 // index.html, so a phone can never pair a new page with an old script.
-import {EventMonitor} from "./monitor.mjs?v=6";
-import {faceRatios, exampleRatios, EXAMPLE_SECONDS, OUTLINES, MOUTH_POINTS} from "./signals.mjs?v=6";
-import {drawEye, drawTrace, drawClosures} from "./plots.mjs?v=6";
-import {ForeheadPulse} from "./forehead.mjs?v=6";
-const BUILD = "6";
+import {EventMonitor} from "./monitor.mjs?v=7";
+import {faceRatios, exampleRatios, EXAMPLE_SECONDS, OUTLINES, MOUTH_POINTS} from "./signals.mjs?v=7";
+import {drawEye, drawTrace, drawClosures} from "./plots.mjs?v=7";
+import {ForeheadPulse} from "./forehead.mjs?v=7";
+import {StateMonitor, checkStateCatalog} from "./state.mjs?v=7";
+const BUILD = "7";
 
 const $ = id => document.getElementById(id);
 const SDK = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.21";
@@ -239,7 +240,7 @@ function idleMeasurements() {
   $("phase").textContent = "Ready";
   $("phase").className = "phase";
   $("phase-detail").textContent = source === "example" ?
-    "Play the example to follow a short blink and a longer closure." :
+    "Play the example to follow a short blink and a longer closure, then a drawn minute for the Last minute panel." :
     "The readout updates when a face is visible.";
   for (const id of ["ear", "mar", "score", "elapsed"]) $(id).textContent = "—";
   $("checkpoint-fill").style.width = "0";
@@ -253,12 +254,14 @@ function clearTrace() {
   rows = []; now = 0; lastEar = .325; showPreview = false;
   scoredThisEvent = false;
   log = new SessionLog();
+  stateMonitor = new StateMonitor();
   resetHud(); clearSummary();
   $("progress-fill").style.width = "0"; $("progress").setAttribute("aria-valuenow", "0");
   $("timecode").textContent = timestamp(0);
   $("download").disabled = true;
   $("last-decision").hidden = true;
   idleMeasurements();
+  renderState();
 }
 function readout(state, ear, mar) {
   const phase = String(state.phase).toLowerCase();
@@ -313,6 +316,11 @@ function observe(t, ear, mar) {
   if (events.includes("flagged")) announce("Flagged closure at " + timestamp(log.current.onset) + ".");
   if (events.includes("long")) announce("Long closure at " + timestamp(log.current.onset) + ".");
   draw();
+  // The minute readout is separate from the closure path: an error there must not stop closure tracking.
+  try {
+    if (stateMonitor.push(t, ear, mar)) announceState();
+    renderState();
+  } catch (error) {console.warn("Minute readout", error);}
 }
 function releaseMedia() {
   if (animation !== null) cancelAnimationFrame(animation);
@@ -347,6 +355,7 @@ function finish(message = "") {
   startButton.disabled = loadingDefault; startButton.textContent = BUTTON_NAMES[source];
   stopButton.hidden = true;
   if (message) $("transport-info").textContent = message;
+  renderState();
 }
 // Muted and inline are set as properties as well as attributes: an element made by cloneNode keeps
 // the attributes but not the muted state, and iPhone only starts muted, inline video without a tap.
@@ -360,7 +369,7 @@ function selectSource(value) {
   clearTrace();
   showPreview = source === "example";
   startButton.textContent = BUTTON_NAMES[source];
-  $("transport-info").textContent = {example:"Synthetic trace · 18 s",camera:"Camera permission required",file:"One face per video"}[source];
+  $("transport-info").textContent = {example:"Synthetic trace · " + EXAMPLE_SECONDS + " s",camera:"Camera permission required",file:"One face per video"}[source];
   $("trace-sub").textContent = showPreview ? "Preview of the first eight illustrative seconds" :
     "Eye aspect ratio and closure state over the last eight seconds";
   notice(); showStage(); draw(); syncCameraShortcut();
@@ -467,7 +476,7 @@ function trackVideo(id) {
 async function start(file = null) {
   finish();
   const id = generation;
-  clearTrace(); notice(); draw(); active = true;
+  clearTrace(); notice(); draw(); active = true; renderState();
   holdScreen(); syncCameraShortcut();
   $("trace-sub").textContent = "Eye aspect ratio and closure state over the last eight seconds";
   fileName = file ? file.name : "";
@@ -475,7 +484,7 @@ async function start(file = null) {
   stopButton.hidden = false;
   if (source === "example") {
     startButton.textContent = "Playing example";
-    $("transport-info").textContent = "Synthetic trace · 18 s";
+    $("transport-info").textContent = "Synthetic trace · " + EXAMPLE_SECONDS + " s";
     exampleLoop(id);
     return;
   }
@@ -596,6 +605,99 @@ async function loadMethods() {
     notice(message);
   }
 }
+// Last minute: alert or drowsy. The project's main task, one minute of eye signal (six 10-s clips at 10 frames/s)
+// judged by a fixed rule or by one of four models. Methods and cross-validated figures come from state_models.json.
+// It has its own method selector and never changes the closure detection above.
+let stateCatalog = null, stateInfo = null, stateMethod = "r2", stateError = "";
+let stateMonitor = new StateMonitor();
+let drawnMinute = null;   // the drawing's first minute, shown as a preview before the example is played
+function stateDescription(m) {
+  const det = stateInfo.detector;
+  if (m.kind === "rule" && m.feature === "det_longest_s")
+    return "No ML. Drowsy if any eye closure in the minute lasts " + m.at_least.toFixed(1) + " s or more (closed at EAR ≤ " +
+      det.closes_at_or_below.toFixed(2) + " until it is back to " + det.reopens_at_or_above.toFixed(2) + ").";
+  if (m.kind === "rule")
+    return "No ML. Drowsy if the eyes are closed (EAR ≤ " + det.closes_at_or_below.toFixed(2) + ") in " + pct(m.at_least) +
+      " or more of the minute’s usable frames (PERCLOS).";
+  return m.name + " on " + m.payload.features.length + " eye measures of the minute. Drowsy when its score is " +
+    m.payload.threshold.toFixed(2) + " or more.";
+}
+function stateValue(m, r) {
+  if (m.kind === "model") return "Score " + r.score.toFixed(3) + " · drowsy at " + m.payload.threshold.toFixed(2) + " or more";
+  if (m.feature === "det_longest_s") return "Longest closure " + r.value.toFixed(1) + " s · drowsy at " + m.at_least.toFixed(1) + " s or more";
+  return "Eyes closed in " + (100 * r.value).toFixed(1) + " % of usable frames · drowsy at " + pct(m.at_least) + " or more";
+}
+function renderState() {
+  const m = stateCatalog && stateCatalog.get(stateMethod);
+  const result = $("state-result"), detail = $("state-detail"), span = $("state-window"), progress = $("state-progress");
+  if (!m) {
+    $("state-rule").textContent = ""; $("state-cv").textContent = ""; span.textContent = ""; progress.hidden = true;
+    result.dataset.kind = "none"; result.textContent = stateError ? "Unavailable" : "Loading…";
+    detail.textContent = stateError ? "The minute readout could not be loaded (" + stateError + ")." : "";
+    return;
+  }
+  $("state-rule").textContent = stateDescription(m);
+  const cv = m.cv;
+  $("state-cv").textContent = cv && [cv.ba, cv.sensitivity, cv.specificity].every(Number.isFinite) ?
+    "Tested on unseen people: BA " + cv.ba.toFixed(2) + ", sensitivity " + pct(cv.sensitivity) + ", specificity " +
+      pct(cv.specificity) + (Number.isFinite(cv.auc) ? ", AUC " + cv.auc.toFixed(2) : "") + "." :
+    "Cross-validated figures are unavailable.";
+  const preview = !stateMonitor.window && source === "example" && !active && !rows.length && drawnMinute !== null;
+  const r = (preview ? drawnMinute : stateMonitor).result(m);
+  const drawing = source === "example" ? " Drawing, not real data." : "";
+  if (!r) {
+    const seconds = Math.floor(stateMonitor.collected);
+    result.dataset.kind = "collecting"; result.textContent = "Collecting: " + seconds + " of 60 s";
+    detail.textContent = active ? "A result appears after one full minute, then every 10 s." :
+      source === "example" ? "Play the example to fill the minute." : "Needs one minute of camera or video, collected while the session runs.";
+    progress.hidden = false; $("state-fill").style.width = (100 * seconds / 60).toFixed(1) + "%";
+    span.textContent = (rows.length && !active ? "The session ended before a full minute." : "") + drawing;
+    return;
+  }
+  progress.hidden = true;
+  if (r.status === "ok") {
+    result.dataset.kind = r.drowsy ? "drowsy" : "alert"; result.textContent = r.drowsy ? "DROWSY" : "ALERT";
+    detail.textContent = stateValue(m, r);
+  } else {
+    result.dataset.kind = "lost"; result.textContent = "Not enough valid frames";
+    detail.textContent = "Only " + pct(r.features.valid_share) + " of this minute’s frames were usable (face found, eye ratio in range); " +
+      pct(stateInfo.min_valid_share) + " are needed.";
+  }
+  span.textContent = (preview ? "Preview of the drawing’s first minute, 00:00–01:00. Play the example to watch it fill." :
+    "Minute " + clock(r.start) + "–" + clock(r.end) + " · " + pct(r.features.valid_share) + " usable frames · " +
+      (active ? "updates every 10 s." : "session ended.")) + drawing;
+}
+function announceState() {
+  const m = stateCatalog && stateCatalog.get(stateMethod), r = m && stateMonitor.result(m);
+  if (r) announce("Last minute, " + m.name + ": " + (r.status === "ok" ? (r.drowsy ? "drowsy." : "alert.") : "not enough valid frames."));
+}
+async function loadStateModels() {
+  try {
+    const limit = new AbortController(), timer = setTimeout(() => limit.abort(), 10000);
+    const response = await fetch("./state_models.json?v=" + BUILD, {cache:"no-cache", signal:limit.signal}).finally(() => clearTimeout(timer));
+    if (!response.ok) throw new Error("HTTP " + response.status);
+    const data = await response.json();
+    const methods = checkStateCatalog(data);
+    const drawn = new StateMonitor();
+    for (let i = 0; i < 600; i++) drawn.push(i / 10, ...exampleRatios(i / 10));
+    stateCatalog = methods; stateInfo = data; drawnMinute = drawn;
+    document.querySelectorAll('input[name="state-method"]').forEach(input => {input.disabled = !methods.has(input.value);});
+    if (!methods.has(stateMethod)) {
+      stateMethod = methods.keys().next().value;
+      const input = document.querySelector('input[name="state-method"][value="' + stateMethod + '"]');
+      if (input) input.checked = true;
+    }
+    if (Number.isInteger(data.trained_on?.participants)) $("state-note").textContent = "Research prototype, learned from " +
+      data.trained_on.participants + " volunteers filmed at home on 10 frames/s video. Not a safety device.";
+  } catch (error) {
+    stateCatalog = null; stateError = error.message;
+    console.info("state_models.json unavailable", error.message);
+  }
+  renderState();
+}
+document.querySelectorAll('input[name="state-method"]').forEach(input => {
+  input.addEventListener("change", () => {if (input.checked) {stateMethod = input.value; renderState();}});
+});
 document.querySelectorAll('input[name="source"]').forEach(input => {
   input.addEventListener("change", () => {if (input.checked) selectSource(input.value);});
 });
@@ -636,3 +738,4 @@ selectSource("example");
 $("build").textContent = "Version " + BUILD + ".";
 showMethod();
 loadMethods().finally(() => {loadingDefault = false; if (!active) startButton.disabled = false;});
+loadStateModels();
