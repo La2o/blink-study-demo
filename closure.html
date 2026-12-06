@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#102a30">
+  <meta name="description" content="Every eye closure found, measured and classified on its own: ordinary blink or drowsy closure, with a blink counter.">
+  <title>Blink Study · Closure by closure</title>
+  <link rel="stylesheet" href="./study.css?v=c1">
+  <link rel="stylesheet" href="./closure.css?v=c1">
+</head>
+<body>
+  <header class="mast"><div class="wrap mast-inner">
+    <div class="identity"><span class="logo" aria-hidden="true"><i></i></span><span>Blink Study</span></div>
+    <span class="course">DAI530 <span>/</span> Machine Learning</span>
+  </div></header>
+  <main class="wrap">
+    <div class="intro"><h1>Closure by closure</h1><p>Every eye closure is found, measured and called an ordinary blink or a drowsy closure, with a blink counter alongside.</p></div>
+    <div class="workspace">
+      <section class="visual-panel" aria-labelledby="view-title">
+        <div class="panel-top"><h2 id="view-title">Capture view</h2>
+          <fieldset class="source-switch"><legend class="sr-only">Input source</legend>
+            <label><input type="radio" name="source" value="example" checked><span>Example</span></label>
+            <label><input type="radio" name="source" value="camera"><span>Camera</span></label>
+            <label><input type="radio" name="source" value="file"><span>Video file</span></label>
+          </fieldset>
+        </div>
+        <div class="method-bar">
+          <div class="kicker" id="method-title">Method for each closure</div>
+          <div class="source-switch method-switch" id="method-switch" role="radiogroup" aria-labelledby="method-title">
+            <label><input type="radio" name="method" value="" checked disabled><span>Loading methods…</span></label>
+          </div>
+          <p class="method-line" id="method-line" aria-live="polite"></p>
+          <p class="left-out" id="left-out" hidden></p>
+        </div>
+        <div class="stage" id="stage">
+          <canvas id="illustration" aria-label="Schematic eye drawn from the example signal"></canvas>
+          <div id="footage" hidden><video id="video" playsinline muted></video><canvas id="overlay" aria-hidden="true"></canvas></div>
+          <div id="empty-state" hidden><span class="frame-icon" aria-hidden="true"></span><strong id="empty-title"></strong><span id="empty-help"></span></div>
+          <div class="stage-label"><i></i><span id="source-label">Drawing, not your camera</span></div>
+          <span class="timecode" id="timecode">00:00.00</span>
+          <div class="hud" id="hud" aria-hidden="true" hidden>
+            <div class="hud-chips"><span class="chip" id="hud-ear">EAR —</span><span class="chip" id="hud-rel">Relative —</span><span class="chip" id="hud-blinks">Blinks 0</span></div>
+            <div class="hud-banner" id="hud-banner" data-kind="open" hidden></div>
+          </div>
+          <div class="progress" id="progress" role="progressbar" aria-label="Video playback" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" hidden><i id="progress-fill"></i></div>
+        </div>
+        <div class="plots">
+          <div class="plots-head"><h3>Live traces</h3><p class="sub" id="trace-sub">Relative eye aspect ratio (EAR ÷ reference) and closures over the last eight seconds</p></div>
+          <div class="chart chart-ear"><canvas id="trace" role="img" aria-label="Rolling plot of relative eye aspect ratio versus time, with dashed close and reopen lines"></canvas></div>
+          <div class="chart chart-state"><canvas id="states" role="img" aria-label="Rolling strip showing closures; drowsy and long closures are red"></canvas></div>
+          <ul class="legend" aria-hidden="true"><li><i class="sw closed"></i>Closure</li><li><i class="sw flagged"></i>Drowsy or long closure</li><li><i class="sw gap"></i>Tracking lost</li></ul>
+        </div>
+        <div class="transport"><div class="actions">
+          <button type="button" class="primary" id="start" disabled>Play example</button>
+          <button type="button" class="secondary" id="stop" hidden>Stop</button>
+          <input type="file" id="video-file" accept="video/*" hidden>
+        </div><span id="transport-info" class="transport-info">Synthetic trace</span></div>
+        <p id="notice" class="notice" aria-live="polite" hidden></p>
+      </section>
+      <aside class="readout" aria-labelledby="event-title">
+        <div class="panel-top"><h2 id="event-title">Readout</h2></div>
+        <div class="readout-body"><div class="kicker">Current state</div>
+          <div id="phase" class="phase">Ready</div>
+          <p class="phase-detail" id="phase-detail">Play the example, start the camera or choose a video.</p>
+          <div class="calibration" id="calibration">
+            <div class="elapsed"><span>Calibration (valid video)</span><strong id="warm">—</strong></div>
+            <div class="state-progress" aria-hidden="true"><i id="warm-fill"></i></div>
+          </div>
+          <div class="elapsed"><span>Closure length</span><strong id="elapsed">—</strong></div>
+          <dl class="measurements">
+            <div><dt>Eye ratio <abbr title="Eye aspect ratio">EAR</abbr></dt><dd id="ear">—</dd></div>
+            <div><dt>Relative EAR <abbr title="EAR divided by the reference EAR">rel</abbr></dt><dd id="rel">—</dd></div>
+            <div><dt>Reference EAR <abbr title="Median EAR of the valid frames seen so far">median</abbr></dt><dd id="reference">—</dd></div>
+            <div><dt>Head pitch <abbr title="Degrees, from the face transformation matrix">deg</abbr></dt><dd id="pitch">—</dd></div>
+          </dl>
+          <p class="reference-note" id="reference-note"></p>
+        </div>
+      </aside>
+      <section class="summary-panel" aria-labelledby="summary-title"><div class="panel-top">
+        <div><h2 id="summary-title">Session summary</h2><p class="sub">Closures found in this run, scored by the selected method</p></div>
+        <div class="exports"><button type="button" id="download-frames" class="plain" disabled>Save frames CSV</button><button type="button" id="download-closures" class="plain" disabled>Save closures CSV</button></div>
+      </div>
+        <dl class="stats">
+          <div><dt>Time analysed</dt><dd id="sum-time">—</dd></div>
+          <div><dt>Closures</dt><dd id="sum-closures">—</dd></div>
+          <div><dt>Blinks</dt><dd id="sum-blinks">—</dd></div>
+          <div><dt>Blinks per minute</dt><dd id="sum-rate">—</dd></div>
+          <div><dt>Long closures <span class="unit" id="sum-long-unit"></span></dt><dd id="sum-long">—</dd></div>
+          <div><dt>Called drowsy</dt><dd id="sum-drowsy">—</dd></div>
+          <div><dt>Cut by tracking</dt><dd id="sum-cut">—</dd></div>
+          <div><dt>Tracking lost</dt><dd id="sum-lost">—</dd></div>
+        </dl>
+        <div class="log-wrap" tabindex="0" role="region" aria-label="Closure log, scrollable">
+          <table class="log"><caption class="sr-only">Closures, newest first</caption>
+            <thead><tr><th scope="col">Onset</th><th scope="col">Length</th><th scope="col">Blink</th><th scope="col">Score</th><th scope="col">Decision</th></tr></thead>
+            <tbody id="log-body"></tbody></table>
+        </div>
+        <p id="sr-status" class="sr-only" aria-live="polite"></p>
+      </section>
+      <div class="side-stack">
+        <section class="model-panel" aria-labelledby="model-title"><div class="panel-top"><h2 id="model-title">Selected method</h2></div>
+          <div class="model-body"><strong id="model-name">—</strong>
+            <p id="model-description"></p>
+            <dl class="method-facts" id="method-facts"></dl>
+            <div class="method-numbers" id="method-numbers"></div>
+            <p id="model-status" aria-live="polite" hidden></p>
+            <p id="last-decision" hidden></p>
+          </div>
+        </section>
+        <section class="model-panel" aria-labelledby="counter-title"><div class="panel-top"><h2 id="counter-title">Blink counter</h2></div>
+          <div class="model-body"><p id="counter-description">—</p><p id="counter-check"></p></div>
+        </section>
+      </div>
+    </div>
+    <footer><p>Research demo, not a safety device. Do not use it while driving.</p><p>Face tracking (Google MediaPipe) is downloaded from Google on first use. Camera and video frames are processed in this browser and never uploaded.</p><p><span id="build" class="build"></span></p></footer>
+  </main>
+  <script type="module" src="./closure_app.mjs?v=c1"></script>
+</body>
+</html>

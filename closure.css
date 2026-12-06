@@ -1,0 +1,23 @@
+/* Version C page (closure.html): additions to study.css only. */
+.left-out {margin:6px 0 4px;color:var(--muted);font-size:.8rem;line-height:1.4}
+.left-out strong {font-weight:620;color:#425c5d}
+.calibration {margin-top:clamp(12px,1.4vw,22px)}
+.calibration .elapsed {margin:0 0 6px}
+.calibration .state-progress {margin:0}
+#warm-fill {display:block;height:100%;width:0;background:#348064}
+.calibration[data-done=true] #warm-fill {background:#9cc9b4}
+.readout .elapsed {margin-top:14px}
+.reference-note {margin-top:10px;color:var(--muted);font-size:.8rem;line-height:1.4}
+.phase.calibrating {color:#4f6466}
+.hud-banner[data-kind=calibrating] {background:#3c5f73}
+.method-facts {margin:0 0 10px;font-size:.86rem;line-height:1.4}
+.method-facts>div {padding:5px 0;border-top:1px solid var(--line)}
+.method-facts dt {font-size:.74rem;font-weight:600;letter-spacing:.05em;text-transform:uppercase;color:#4f6466}
+.method-facts dd {margin:2px 0 0;color:var(--ink);overflow-wrap:anywhere}
+.method-numbers {font-size:.86rem;line-height:1.45;color:var(--ink)}
+.method-numbers p {margin:0 0 7px;color:var(--ink)}
+.method-numbers .pending {color:var(--muted)}
+.model-body p.method-caveat {color:var(--muted);font-size:.8rem;margin:4px 0 0}
+.log td.drowsy {color:#a3281f;font-weight:650}
+.log td.muted {color:var(--muted)}
+.method-switch span {white-space:normal}
