@@ -1,10 +1,12 @@
-// Alert or drowsy over the last minute: the 42 eye features of the project's main task (v3/state.py,
-// window_features), the two fixed rules and the four exported models (state_models.json).
+// Alert or drowsy over the last minute: the 42 eye features of Version E (e_common.window_features, clips joined),
+// the two fixed rules and the four exported models (state_models.json).
+// Version E treats the minute as ONE piece of 600 frames: runs of low EAR and closures of the fixed detector are
+// followed across the old 10-s clip edges, so a closure is not cut in two.
 // The arithmetic follows NumPy step by step (pairwise sums, linear-interpolation percentiles, population SD),
 // so the browser gives the same numbers as the Python code that trained the models.
-import {scoreModel} from "./monitor.mjs?v=7";
+import {scoreModel} from "./monitor.mjs?v=9";
 
-export const FPS = 10, CLIP_FRAMES = 100, CLIPS = 6, WINDOW_FRAMES = CLIPS * CLIP_FRAMES, MIN_VALID = .7;
+export const FPS = 10, WINDOW_FRAMES = 600, UPDATE_FRAMES = 100, MIN_VALID = .7;
 const SCHEMA = "blink-study-state-1";
 const ABS_LEVELS = [.14, .16, .18, .20, .22, .24, .26], ABS_RUN_LEVELS = [.16, .20, .24];
 const REL_LEVELS = [.6, .7, .8, .9], REL_RUN_LEVELS = [.7, .8];
@@ -53,7 +55,7 @@ function median(sorted) {
   return n % 2 ? sorted[h] : (sorted[h - 1] + sorted[h]) / 2;
 }
 const share = (values, level) => values.reduce((k, v) => k + (v <= level ? 1 : 0), 0) / values.length;
-// Lengths (frames) of runs of frames where test(i) holds, inside one clip.
+// Lengths (frames) of runs of frames where test(i) holds, inside one piece of frames.
 function runs(n, test) {
   const out = [];
   let current = 0;
@@ -64,7 +66,7 @@ function runs(n, test) {
   if (current) out.push(current);
   return out;
 }
-// The fixed detector in one clip: closes at EAR <= 0.20, reopens at >= 0.23; an invalid frame ends a closure.
+// The fixed detector in one piece: closes at EAR <= 0.20, reopens at >= 0.23; an invalid frame ends a closure.
 function detectorClosures(ear, valid) {
   const out = [];
   let current = 0;
@@ -81,9 +83,11 @@ function detectorClosures(ear, valid) {
   return out;
 }
 
-// Features of one window. clips: [{ear:[...], valid:[...]}, ...] in time order, one entry per frame at 10 frames/s;
-// the EAR of a frame that is not valid is never read (it may be null). Same result as v3.state.window_features
-// for the eye features, plus frames, valid_frames and valid_share.
+// Features of one window. clips: a list of pieces [{ear:[...], valid:[...]}, ...] in time order, one entry per
+// frame at 10 frames/s; the EAR of a frame that is not valid is never read (it may be null). Runs and closures
+// stay inside one piece. Version E passes ONE piece of 600 frames (clips joined); with six pieces of 100 frames
+// the result is the first submission's (clips apart). Same result as e_common.window_features for the eye
+// features, plus frames, valid_frames and valid_share.
 export function windowFeatures(clips) {
   const frames = clips.reduce((n, c) => n + c.ear.length, 0);
   const ear = [];
@@ -110,13 +114,13 @@ export function windowFeatures(clips) {
     row[prefix + "_longest_s"] = seconds.length ? Math.max(...seconds) : 0;
     return seconds;
   }
-  const perClip = test => clips.flatMap(c => runs(c.ear.length, i => Boolean(c.valid[i]) && test(Number(c.ear[i]))));
+  const perPiece = test => clips.flatMap(c => runs(c.ear.length, i => Boolean(c.valid[i]) && test(Number(c.ear[i]))));
   for (const level of ABS_RUN_LEVELS) {
     const prefix = "abs_run_" + level.toFixed(2);
-    const seconds = runStats(prefix, perClip(e => e <= level));
+    const seconds = runStats(prefix, perPiece(e => e <= level));
     row[prefix + "_long_per_min"] = seconds.filter(s => s >= .5).length / minutes;
   }
-  for (const level of REL_RUN_LEVELS) runStats("rel_run_" + level.toFixed(1), perClip(e => e / middle <= level));
+  for (const level of REL_RUN_LEVELS) runStats("rel_run_" + level.toFixed(1), perPiece(e => e / middle <= level));
   const closures = runStats("det", clips.flatMap(c => detectorClosures(c.ear.map(Number), c.valid)));
   row.det_long_per_min = closures.filter(s => s >= 1).length / minutes;
   return row;
@@ -173,14 +177,15 @@ export function decide(method, features) {
 
 // ------------------------------------------------------------------------------------------- live stream
 // Collects the EAR stream on the demo's 10-per-second grid (the same slot rule as the frame sampler in app.mjs),
-// cuts it into 10-s clips counted from the first frame, and after one full minute, then after every further
-// 10 s, computes the features of the latest six clips. A slot without a frame (a slow camera) counts as an
-// invalid frame. Time running backwards, or a gap longer than a minute, starts the collection again.
+// and after one full minute (600 frames), then after every further 10 s (counted from the first frame), computes
+// the features of the latest 600 frames as ONE piece (Version E, clips joined). A slot without a frame (a slow
+// camera) counts as an invalid frame. Time running backwards, or a gap longer than a minute, starts the
+// collection again. A frame is valid when its EAR is 0 to 0.80 and its MAR* 0.05 to 3.0 (no lower EAR limit).
 export class StateMonitor {
   constructor() {this.reset();}
   reset() {
     this.origin = null; this.count = 0;   // frames (slots) collected since the origin
-    this.ear = []; this.valid = []; this.clips = [];
+    this.ear = []; this.valid = [];    // the latest frames, at most 600 after an update
     this.window = null;                   // latest full minute: {features, start, end, enough}
   }
   // Returns true when a new minute result is available.
@@ -196,18 +201,15 @@ export class StateMonitor {
     if (index === this.count - 1) return false;   // a second frame in the same slot is ignored
     let fresh = false;
     while (this.count < index) fresh = this.add(NaN, false) || fresh;
-    const ok = Number.isFinite(ear) && Number.isFinite(mar) && ear >= .05 && ear <= .8 && mar >= .05 && mar <= 3;
+    const ok = Number.isFinite(ear) && Number.isFinite(mar) && ear >= 0 && ear <= .8 && mar >= .05 && mar <= 3;
     return this.add(ok ? ear : NaN, ok) || fresh;
   }
   add(ear, ok) {
     this.count++;
     this.ear.push(ear); this.valid.push(ok);
-    if (this.ear.length < CLIP_FRAMES) return false;
-    this.clips.push({ear:this.ear, valid:this.valid});
-    this.ear = []; this.valid = [];
-    if (this.clips.length > CLIPS) this.clips.shift();
-    if (this.clips.length < CLIPS) return false;
-    const features = windowFeatures(this.clips);
+    if (this.count < WINDOW_FRAMES || this.count % UPDATE_FRAMES) return false;
+    this.ear = this.ear.slice(-WINDOW_FRAMES); this.valid = this.valid.slice(-WINDOW_FRAMES);
+    const features = windowFeatures([{ear:this.ear, valid:this.valid}]);
     this.window = {features, enough:features.valid_share >= MIN_VALID,
       start:(this.origin + this.count - WINDOW_FRAMES) / FPS, end:(this.origin + this.count) / FPS};
     return true;

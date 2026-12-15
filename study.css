@@ -140,3 +140,13 @@ footer {display:flex;align-items:flex-start;justify-content:space-between;gap:20
 .state-note {margin-top:6px;font-size:.8rem}
 @media(max-width:920px){.state-body{padding-inline:16px}}
 @media(max-width:730px){.side-stack{gap:12px}}
+
+/* From one closure to the minute */
+.link-body .state-result {font-size:1.25rem}
+.chart-link {height:104px;margin-top:10px}
+.link-body .legend {margin:6px 0 0}
+.sw.alert {background:#348064}.sw.drowsy {background:#a3281f}.sw.lost {background:#aebbb6}
+.link-head {margin:16px 0 0;font-size:.95rem;font-weight:660;letter-spacing:-.02em}
+.link-list {margin:6px 0 0}.link-list>div {gap:10px}.link-list dt {font-size:.86rem}.link-list dd {font-size:.95rem;text-align:right}
+.link-body .state-note {margin-top:10px}
+@media(max-width:420px){.chart-link{height:96px}.link-list dd{font-size:.9rem}}

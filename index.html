@@ -6,12 +6,12 @@
   <meta name="theme-color" content="#102a30">
   <meta name="description" content="Explore developing eye-closure events using a local camera, video file, or illustrative signal.">
   <title>Blink Study · Eye-closure monitor</title>
-  <link rel="stylesheet" href="./study.css?v=7">
+  <link rel="stylesheet" href="./study.css?v=9">
 </head>
 <body>
   <header class="mast"><div class="wrap mast-inner">
     <div class="identity"><span class="logo" aria-hidden="true"><i></i></span><span>Blink Study</span></div>
-    <span class="course">DAI530 <span>/</span> Machine Learning</span>
+    <span class="course">DAI503 <span>/</span> Machine Learning</span>
   </div></header>
   <main class="wrap">
     <div class="intro"><h1>Eye-closure monitor</h1><p>Watch an eye closure develop and inspect the signal behind each decision.</p></div>
@@ -104,12 +104,12 @@
         <div><h2 id="state-title">Last minute</h2><p class="sub">Alert or drowsy, judged on one minute of eye signal</p></div>
       </div>
         <div class="state-body">
-          <div class="state-group"><div class="kicker" id="state-noml">Without ML</div>
+          <div class="state-group"><div class="kicker" id="state-noml">Without machine learning</div>
             <div class="source-switch method-switch" role="radiogroup" aria-labelledby="state-noml">
               <label><input type="radio" name="state-method" value="r2" checked disabled><span>Long closure (R2)</span></label>
               <label><input type="radio" name="state-method" value="r1" disabled><span>PERCLOS (R1)</span></label>
             </div></div>
-          <div class="state-group"><div class="kicker" id="state-ml">With ML</div>
+          <div class="state-group"><div class="kicker" id="state-ml">With machine learning</div>
             <div class="source-switch method-switch" role="radiogroup" aria-labelledby="state-ml">
               <label><input type="radio" name="state-method" value="lr" disabled><span>Logistic regression</span></label>
               <label><input type="radio" name="state-method" value="rf" disabled><span>Random forest</span></label>
@@ -122,7 +122,27 @@
           <div class="state-progress" id="state-progress" aria-hidden="true"><i id="state-fill"></i></div>
           <p class="state-window" id="state-window"></p>
           <p class="state-cv" id="state-cv"></p>
-          <p class="state-note" id="state-note">Research prototype, learned from volunteers filmed at home on 10 frames/s video. Not a safety device.</p>
+          <p class="state-note" id="state-note">Research prototype, learned from volunteers filmed at home on 10 frames/s video. Version E: the 10-s clips are joined into one minute. Not a safety device.</p>
+        </div>
+      </section>
+      <section class="link-panel" aria-labelledby="link-title"><div class="panel-top">
+        <div><h2 id="link-title">From one closure to the minute</h2><p class="sub">How the closure decisions line up with the minute reading</p></div>
+      </div>
+        <div class="state-body link-body">
+          <div class="state-result" id="link-status" data-kind="none">—</div>
+          <div class="state-progress" id="link-progress" aria-hidden="true" hidden><i id="link-fill"></i></div>
+          <div class="chart chart-link"><canvas id="link-canvas" role="img" aria-label="Timeline of closures and minute readings"></canvas></div>
+          <ul class="legend" aria-hidden="true">
+            <li><i class="sw closed"></i>Closure</li><li><i class="sw flagged"></i>Flagged or long closure</li>
+            <li><i class="sw alert"></i>Alert</li><li><i class="sw drowsy"></i>Drowsy</li><li><i class="sw lost"></i>Not enough usable frames</li>
+          </ul>
+          <p class="state-window" id="link-caption"></p>
+          <h3 class="link-head">What drove the latest minute</h3>
+          <dl class="measurements link-list" id="link-drivers"></dl>
+          <h3 class="link-head">Session so far</h3>
+          <dl class="measurements link-list" id="link-session"></dl>
+          <p class="state-note">The study tested decisions for one closure and for one minute. A verdict for a whole session was not tested, so only counts are shown here.</p>
+          <p class="state-note">10 seconds is not a decision: it is the length of the dataset’s clips and how often the minute reading is refreshed.</p>
         </div>
       </section>
       <section class="model-panel" aria-labelledby="model-title"><div class="panel-top"><h2 id="model-title">Active method</h2></div>
@@ -136,6 +156,6 @@
     </div>
     <footer><p>Camera and video frames are processed in this browser. Landmark tracking downloads Google MediaPipe on first use.</p><p>Research demonstration for use while stationary.</p><p>Not a medical or safety device. <span id="build" class="build"></span></p></footer>
   </main>
-  <script type="module" src="./app.mjs?v=7"></script>
+  <script type="module" src="./app.mjs?v=9"></script>
 </body>
 </html>

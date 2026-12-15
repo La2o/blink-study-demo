@@ -1,12 +1,13 @@
 // The host lets browsers keep scripts for ten minutes. Each release changes this number here and in
 // index.html, so a phone can never pair a new page with an old script.
-import {EventMonitor} from "./monitor.mjs?v=7";
-import {faceRatios, exampleRatios, EXAMPLE_SECONDS, OUTLINES, MOUTH_POINTS} from "./signals.mjs?v=7";
-import {drawEye, drawTrace, drawClosures} from "./plots.mjs?v=7";
-import {ForeheadPulse} from "./forehead.mjs?v=7";
-import {StateMonitor, checkStateCatalog} from "./state.mjs?v=7";
-const BUILD = "7";
+import {EventMonitor} from "./monitor.mjs?v=9";
+import {faceRatios, exampleRatios, EXAMPLE_SECONDS, OUTLINES, MOUTH_POINTS} from "./signals.mjs?v=9";
+import {drawEye, drawTrace, drawClosures} from "./plots.mjs?v=9";
+import {ForeheadPulse} from "./forehead.mjs?v=9";
+import {StateMonitor, checkStateCatalog, decide, FPS, UPDATE_FRAMES} from "./state.mjs?v=9";
+const BUILD = "9";
 
+const UPDATE_SECONDS = UPDATE_FRAMES / FPS;
 const $ = id => document.getElementById(id);
 const SDK = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.21";
 const MODEL = "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task";
@@ -254,14 +255,14 @@ function clearTrace() {
   rows = []; now = 0; lastEar = .325; showPreview = false;
   scoredThisEvent = false;
   log = new SessionLog();
-  stateMonitor = new StateMonitor();
+  stateMonitor = new StateMonitor(); minutes = [];
   resetHud(); clearSummary();
   $("progress-fill").style.width = "0"; $("progress").setAttribute("aria-valuenow", "0");
   $("timecode").textContent = timestamp(0);
   $("download").disabled = true;
   $("last-decision").hidden = true;
   idleMeasurements();
-  renderState();
+  renderState(); safeLink();
 }
 function readout(state, ear, mar) {
   const phase = String(state.phase).toLowerCase();
@@ -318,9 +319,13 @@ function observe(t, ear, mar) {
   draw();
   // The minute readout is separate from the closure path: an error there must not stop closure tracking.
   try {
-    if (stateMonitor.push(t, ear, mar)) announceState();
+    const fresh = stateMonitor.push(t, ear, mar);
+    if (!stateMonitor.window) minutes = [];   // the minute collection started again
+    else if (fresh) minutes.push(stateMonitor.window);
+    if (fresh) announceState();
     renderState();
   } catch (error) {console.warn("Minute readout", error);}
+  safeLink();
 }
 function releaseMedia() {
   if (animation !== null) cancelAnimationFrame(animation);
@@ -355,7 +360,7 @@ function finish(message = "") {
   startButton.disabled = loadingDefault; startButton.textContent = BUTTON_NAMES[source];
   stopButton.hidden = true;
   if (message) $("transport-info").textContent = message;
-  renderState();
+  renderState(); safeLink();
 }
 // Muted and inline are set as properties as well as attributes: an element made by cloneNode keeps
 // the attributes but not the muted state, and iPhone only starts muted, inline video without a tap.
@@ -605,8 +610,8 @@ async function loadMethods() {
     notice(message);
   }
 }
-// Last minute: alert or drowsy. The project's main task, one minute of eye signal (six 10-s clips at 10 frames/s)
-// judged by a fixed rule or by one of four models. Methods and cross-validated figures come from state_models.json.
+// Last minute: alert or drowsy. One minute of eye signal (600 frames at 10 frames/s, Version E: the 10-s clips
+// joined, so closures are followed across clip edges) judged by a fixed rule or by one of four models. Methods and cross-validated figures come from state_models.json.
 // It has its own method selector and never changes the closure detection above.
 let stateCatalog = null, stateInfo = null, stateMethod = "r2", stateError = "";
 let stateMonitor = new StateMonitor();
@@ -614,11 +619,11 @@ let drawnMinute = null;   // the drawing's first minute, shown as a preview befo
 function stateDescription(m) {
   const det = stateInfo.detector;
   if (m.kind === "rule" && m.feature === "det_longest_s")
-    return "No ML. Drowsy if any eye closure in the minute lasts " + m.at_least.toFixed(1) + " s or more (closed at EAR ≤ " +
+    return "No machine learning. Drowsy if any eye closure in the minute lasts " + m.at_least.toFixed(1) + " s or more (closed at eye aspect ratio, EAR ≤ " +
       det.closes_at_or_below.toFixed(2) + " until it is back to " + det.reopens_at_or_above.toFixed(2) + ").";
   if (m.kind === "rule")
-    return "No ML. Drowsy if the eyes are closed (EAR ≤ " + det.closes_at_or_below.toFixed(2) + ") in " + pct(m.at_least) +
-      " or more of the minute’s usable frames (PERCLOS).";
+    return "No machine learning. Drowsy if the eyes are closed (eye aspect ratio, EAR ≤ " + det.closes_at_or_below.toFixed(2) + ") in " + pct(m.at_least) +
+      " or more of the minute’s usable frames (percentage of eyelid closure, PERCLOS).";
   return m.name + " on " + m.payload.features.length + " eye measures of the minute. Drowsy when its score is " +
     m.payload.threshold.toFixed(2) + " or more.";
 }
@@ -639,7 +644,7 @@ function renderState() {
   $("state-rule").textContent = stateDescription(m);
   const cv = m.cv;
   $("state-cv").textContent = cv && [cv.ba, cv.sensitivity, cv.specificity].every(Number.isFinite) ?
-    "Tested on unseen people: BA " + cv.ba.toFixed(2) + ", sensitivity " + pct(cv.sensitivity) + ", specificity " +
+    "Tested on unseen people: balanced accuracy " + cv.ba.toFixed(2) + ", sensitivity " + pct(cv.sensitivity) + ", specificity " +
       pct(cv.specificity) + (Number.isFinite(cv.auc) ? ", AUC " + cv.auc.toFixed(2) : "") + "." :
     "Cross-validated figures are unavailable.";
   const preview = !stateMonitor.window && source === "example" && !active && !rows.length && drawnMinute !== null;
@@ -671,6 +676,107 @@ function announceState() {
   const m = stateCatalog && stateCatalog.get(stateMethod), r = m && stateMonitor.result(m);
   if (r) announce("Last minute, " + m.name + ": " + (r.status === "ok" ? (r.drowsy ? "drowsy." : "alert.") : "not enough valid frames."));
 }
+// From one closure to the minute. Joins the closure log (instant decisions) with the minute readings
+// (decide() on each full minute's features) for the method chosen in the Last minute panel.
+// Nothing is computed in a new way: counts and decisions come from SessionLog and StateMonitor, and the
+// minute values are the existing window features. An error here must not stop closure tracking.
+let minutes = [];   // every full-minute window of this session, in time order (same objects as stateMonitor.window)
+const minuteResults = new WeakMap();   // window -> {method id: result}, so a long session scores each minute once
+function minuteResult(m, w) {
+  let byMethod = minuteResults.get(w);
+  if (!byMethod) minuteResults.set(w, byMethod = {});
+  if (!byMethod[m.id]) byMethod[m.id] = w.enough ? {...w, status:"ok", ...decide(m, w.features)} : {...w, status:"insufficient"};
+  return byMethod[m.id];
+}
+const isFlagged = c => c.flagged || c.long;
+function drawLink(canvas, span, closures, readings) {
+  const css = canvas.clientWidth, height = canvas.clientHeight;
+  if (!css || !height) return;
+  const ratio = window.devicePixelRatio || 1;
+  if (canvas.width !== Math.round(css * ratio) || canvas.height !== Math.round(height * ratio)) {
+    canvas.width = Math.round(css * ratio); canvas.height = Math.round(height * ratio);
+  }
+  const g = canvas.getContext("2d");
+  g.setTransform(ratio, 0, 0, ratio, 0, 0);
+  g.clearRect(0, 0, css, height);
+  const left = 2, right = css - 2, x = t => left + (right - left) * Math.min(1, Math.max(0, t / span));
+  const closureTop = 4, closureBottom = 40, minuteTop = 50, minuteBottom = 74;
+  g.fillStyle = "#f1f5f2"; g.fillRect(left, closureTop, right - left, closureBottom - closureTop);
+  g.fillRect(left, minuteTop, right - left, minuteBottom - minuteTop);
+  const step = span <= 120 ? 10 : span <= 600 ? 60 : 300;
+  g.strokeStyle = "#d5deda"; g.fillStyle = "#526769"; g.lineWidth = 1; g.font = "11px 'IBM Plex Mono',Consolas,monospace";
+  g.textBaseline = "alphabetic";
+  const every = span <= 120 ? 20 : step;   // label every second tick on a short axis
+  for (let t = 0; t <= span + 1e-6; t += step) {
+    const px = Math.round(x(t)) + .5;
+    g.beginPath(); g.moveTo(px, closureTop); g.lineTo(px, minuteBottom + 3); g.stroke();
+    if (t % every === 0) {
+      g.textAlign = t === 0 ? "left" : t >= span - 1e-6 ? "right" : "center";
+      g.fillText(clock(t), px, height - 6);
+    }
+  }
+  for (const r of readings) {
+    const x0 = x(Math.max(0, r.end - UPDATE_SECONDS)), x1 = x(r.end);
+    g.fillStyle = r.status !== "ok" ? "#aebbb6" : r.drowsy ? "#a3281f" : "#348064";
+    g.fillRect(x0 + .5, minuteTop + 2, Math.max(1, x1 - x0 - 1), minuteBottom - minuteTop - 4);
+  }
+  for (const c of closures) {
+    const flagged = isFlagged(c);
+    g.fillStyle = flagged ? "#c8372d" : "#167660";
+    g.fillRect(Math.round(x(c.onset)) - (flagged ? 1 : 0), flagged ? closureTop + 2 : closureTop + 16, flagged ? 3 : 2, flagged ? closureBottom - closureTop - 2 : closureBottom - closureTop - 16);
+  }
+}
+function linkRow(label, value) {
+  const row = document.createElement("div"), dt = document.createElement("dt"), dd = document.createElement("dd");
+  dt.textContent = label; dd.textContent = value; row.append(dt, dd);
+  return row;
+}
+function renderLink() {
+  const m = stateCatalog && stateCatalog.get(stateMethod);
+  const status = $("link-status"), bar = $("link-progress"), drivers = $("link-drivers"), session = $("link-session");
+  const closures = log.done, readings = m ? minutes.map(w => minuteResult(m, w)) : [];
+  const latest = readings[readings.length - 1];
+  const span = Math.max(60, Math.ceil(Math.max(log.t, latest ? latest.end : 0) / 10) * 10);
+  drawLink($("link-canvas"), span, closures, readings);
+  $("link-canvas").setAttribute("aria-label", "Timeline of " + closures.length + " closures and " + readings.length + " minute readings over " + span + " seconds");
+  $("link-caption").textContent = "Closure marks sit at their onset; tall red marks are flagged or long. Each minute segment is one reading: it ends when the reading was made and spans the 10 s since the previous one, while the reading itself judges the minute before." +
+    (m ? " Method: " + m.name + "." : "");
+  drivers.replaceChildren(); session.replaceChildren();
+  if (!m) {
+    bar.hidden = true; status.dataset.kind = "none";
+    status.textContent = stateError ? "Unavailable" : "Loading…";
+    return;
+  }
+  const flaggedAll = closures.filter(isFlagged).length, drowsy = readings.filter(r => r.status === "ok" && r.drowsy).length;
+  const unscored = readings.filter(r => r.status !== "ok").length;
+  if (!latest) {
+    const seconds = Math.floor(stateMonitor.collected);
+    status.dataset.kind = "collecting"; status.textContent = "Collecting: " + seconds + " of 60 s";
+    bar.hidden = false; $("link-fill").style.width = (100 * seconds / 60).toFixed(1) + "%";
+    drivers.append(linkRow("Latest minute", "waiting for the first full minute"));
+  } else {
+    bar.hidden = true;
+    status.dataset.kind = latest.status !== "ok" ? "lost" : latest.drowsy ? "drowsy" : "alert";
+    status.textContent = "Latest minute " + clock(latest.start) + "–" + clock(latest.end) + ": " +
+      (latest.status !== "ok" ? "not enough usable frames" : latest.drowsy ? "drowsy" : "alert");
+    const f = latest.features, inside = closures.filter(c => c.onset >= latest.start && c.onset < latest.end);
+    drivers.append(linkRow("Closures in the minute", String(inside.length)));
+    drivers.append(linkRow("Of these flagged or long", String(inside.filter(isFlagged).length)));
+    drivers.append(linkRow("Longest closure", Number.isFinite(f.det_longest_s) ? f.det_longest_s.toFixed(1) + " s" : "—"));
+    drivers.append(linkRow("PERCLOS", Number.isFinite(f["abs_share_0.20"]) ? (100 * f["abs_share_0.20"]).toFixed(1) + " %" : "—"));
+    if (latest.status !== "ok") drivers.append(linkRow(m.name, "not scored: " + pct(f.valid_share) + " usable, " + pct(stateInfo.min_valid_share) + " needed"));
+    else if (m.kind === "model") drivers.append(linkRow(m.name + " score", latest.score.toFixed(3) + " · drowsy at " + m.payload.threshold.toFixed(2) + " or more"));
+    else if (m.feature === "det_longest_s") drivers.append(linkRow("Rule value", latest.value.toFixed(1) + " s · drowsy at " + m.at_least.toFixed(1) + " s or more"));
+    else drivers.append(linkRow("Rule value", (100 * latest.value).toFixed(1) + " % · drowsy at " + pct(m.at_least) + " or more"));
+  }
+  session.append(linkRow("Minute readings drowsy", drowsy + " of " + readings.length + (unscored ? " (" + unscored + " not enough usable frames)" : "")));
+  session.append(linkRow("Closures flagged or long", flaggedAll + " of " + closures.length));
+  session.append(linkRow("Time analysed", log.t.toFixed(1) + " s"));
+}
+// Called wherever the session state changes; never lets an error in this panel reach the closure code.
+function safeLink() {
+  try {renderLink();} catch (error) {console.warn("Closure to minute panel", error);}
+}
 async function loadStateModels() {
   try {
     const limit = new AbortController(), timer = setTimeout(() => limit.abort(), 10000);
@@ -688,15 +794,15 @@ async function loadStateModels() {
       if (input) input.checked = true;
     }
     if (Number.isInteger(data.trained_on?.participants)) $("state-note").textContent = "Research prototype, learned from " +
-      data.trained_on.participants + " volunteers filmed at home on 10 frames/s video. Not a safety device.";
+      data.trained_on.participants + " volunteers filmed at home on 10 frames/s video. Version E: the 10-s clips are joined into one minute. Not a safety device.";
   } catch (error) {
     stateCatalog = null; stateError = error.message;
     console.info("state_models.json unavailable", error.message);
   }
-  renderState();
+  renderState(); safeLink();
 }
 document.querySelectorAll('input[name="state-method"]').forEach(input => {
-  input.addEventListener("change", () => {if (input.checked) {stateMethod = input.value; renderState();}});
+  input.addEventListener("change", () => {if (input.checked) {stateMethod = input.value; renderState(); safeLink();}});
 });
 document.querySelectorAll('input[name="source"]').forEach(input => {
   input.addEventListener("change", () => {if (input.checked) selectSource(input.value);});
@@ -733,7 +839,7 @@ $("download-events").addEventListener("click", () => {
   csvDownload("blink-study-events-" + source + ".csv", csv);
 });
 window.addEventListener("pagehide", () => finish());
-new ResizeObserver(draw).observe(document.querySelector(".workspace"));
+new ResizeObserver(() => {draw(); safeLink();}).observe(document.querySelector(".workspace"));
 selectSource("example");
 $("build").textContent = "Version " + BUILD + ".";
 showMethod();
