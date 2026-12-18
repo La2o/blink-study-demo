@@ -1,10 +1,10 @@
 // Alert or drowsy over the last minute: the 42 eye features of Version E (e_common.window_features, clips joined),
-// the two fixed rules and the four exported models (state_models.json).
+// the two fixed rules and the seven exported models (state_models.json).
 // Version E treats the minute as ONE piece of 600 frames: runs of low EAR and closures of the fixed detector are
 // followed across the old 10-s clip edges, so a closure is not cut in two.
 // The arithmetic follows NumPy step by step (pairwise sums, linear-interpolation percentiles, population SD),
 // so the browser gives the same numbers as the Python code that trained the models.
-import {scoreModel} from "./monitor.mjs?v=10";
+import {scoreModel} from "./monitor.mjs?v=12";
 
 export const FPS = 10, WINDOW_FRAMES = 600, UPDATE_FRAMES = 100, MIN_VALID = .7;
 const SCHEMA = "blink-study-state-1";
@@ -148,6 +148,18 @@ function checkPayload(p) {
         (![tree.left[i], tree.right[i]].every(child => Number.isInteger(child) && child > i && child < k) ||
          !Number.isInteger(tree.feature[i]) || tree.feature[i] < 0 || tree.feature[i] >= n)) bad();
     }
+  } else if (p.family === "Linear SVM") {
+    if (!vector(p.mean, n) || !vector(p.scale, n) || p.scale.some(s => s <= 0) || !vector(p.coef, n) || !Number.isFinite(p.bias)) bad();
+  } else if (p.family === "KNN") {
+    if (!vector(p.mean, n) || !vector(p.scale, n) || p.scale.some(s => s <= 0) || !Array.isArray(p.rows) || !p.rows.length ||
+        p.rows.length > 20000 || !p.rows.every(r => vector(r, n)) || !Array.isArray(p.labels) || p.labels.length !== p.rows.length ||
+        !p.labels.every(l => l === 0 || l === 1) || !Number.isInteger(p.k) || p.k < 1 || p.k > p.rows.length) bad();
+  } else if (p.family === "Decision tree") {
+    const tree = p.tree, k = tree?.left?.length;
+    if (!k || k > 100000 || !["left", "right", "feature", "cut", "value"].every(key => vector(tree[key], k))) bad();
+    for (let i = 0; i < k; i++) if (tree.left[i] !== -1 &&
+      (![tree.left[i], tree.right[i]].every(child => Number.isInteger(child) && child > i && child < k) ||
+       !Number.isInteger(tree.feature[i]) || tree.feature[i] < 0 || tree.feature[i] >= n)) bad();
   } else bad();
 }
 // Checks state_models.json and returns its methods by id.
@@ -171,8 +183,28 @@ export function decide(method, features) {
     const value = features[method.feature];
     return {drowsy:value >= method.at_least, value, score:null};
   }
-  const score = scoreModel(method.payload, features);
-  return {drowsy:score >= method.payload.threshold, value:null, score};
+  const p = method.payload, score = scoreState(p, features);
+  // "strict" (KNN, decision tree, linear SVM): drowsy only ABOVE the threshold, as scikit-learn's predict decides.
+  return {drowsy:p.strict ? score > p.threshold : score >= p.threshold, value:null, score};
+}
+// The score of one payload. The four first families are scored by monitor.mjs. Linear SVM: the decision value
+// w.z + b (no probability). Decision tree: the drowsy share of the leaf (class weights are inside it); features
+// are compared as 32-bit numbers, as scikit-learn does. KNN: the share of drowsy among the k nearest training
+// minutes (Euclidean, equal weights; equal distances keep the training order).
+function scoreState(p, features) {
+  if (p.family !== "Linear SVM" && p.family !== "KNN" && p.family !== "Decision tree") return scoreModel(p, features);
+  const x = p.features.map(f => features[f]);
+  if (p.family === "Decision tree") {
+    const t = p.tree;
+    let i = 0;
+    while (t.left[i] !== -1) i = Math.fround(x[t.feature[i]]) <= t.cut[i] ? t.left[i] : t.right[i];
+    return t.value[i];
+  }
+  const z = x.map((v, i) => (v - p.mean[i]) / p.scale[i]);
+  if (p.family === "Linear SVM") return p.coef.reduce((a, c, i) => a + c * z[i], p.bias);
+  const near = p.rows.map((row, i) => [row.reduce((a, v, j) => a + (v - z[j]) ** 2, 0), i])
+    .sort((a, b) => a[0] - b[0] || a[1] - b[1]).slice(0, p.k);
+  return near.reduce((a, [, i]) => a + p.labels[i], 0) / near.length;
 }
 
 // ------------------------------------------------------------------------------------------- live stream

@@ -1,11 +1,11 @@
 // The host lets browsers keep scripts for ten minutes. Each release changes this number here and in
 // index.html, so a phone can never pair a new page with an old script.
-import {EventMonitor} from "./monitor.mjs?v=10";
-import {faceRatios, exampleRatios, EXAMPLE_SECONDS, OUTLINES, MOUTH_POINTS} from "./signals.mjs?v=10";
-import {drawEye, drawTrace, drawClosures} from "./plots.mjs?v=10";
-import {ForeheadPulse} from "./forehead.mjs?v=10";
-import {StateMonitor, checkStateCatalog, decide, FPS, UPDATE_FRAMES} from "./state.mjs?v=10";
-const BUILD = "10";
+import {EventMonitor} from "./monitor.mjs?v=12";
+import {faceRatios, exampleRatios, EXAMPLE_SECONDS, OUTLINES, MOUTH_POINTS} from "./signals.mjs?v=12";
+import {drawEye, drawTrace, drawClosures} from "./plots.mjs?v=12";
+import {ForeheadPulse} from "./forehead.mjs?v=12";
+import {StateMonitor, checkStateCatalog, decide, FPS, UPDATE_FRAMES} from "./state.mjs?v=12";
+const BUILD = "12";
 
 const UPDATE_SECONDS = UPDATE_FRAMES / FPS;
 const $ = id => document.getElementById(id);
@@ -312,7 +312,9 @@ function observe(t, ear, mar) {
   // One beep per closure, when it first becomes flagged or long (the events that make its timeline mark red).
   safeSound(() => {
     const c = log.current;
-    if (c && (events.includes("flagged") || events.includes("long")) && !c.beeped) {c.beeped = true; beepClosure();}
+    if (c && (events.includes("flagged") || events.includes("long")) && !c.beeped) {
+      c.beeped = true; beepClosure(events.includes("long") ? "Long eye closure." : "Eye closure flagged.");
+    }
   });
   if (ear !== null) lastEar = ear;
   $("timecode").textContent = timestamp(t);
@@ -618,7 +620,7 @@ async function loadMethods() {
   }
 }
 // Last minute: alert or drowsy. One minute of eye signal (600 frames at 10 frames/s, Version E: the 10-s clips
-// joined, so closures are followed across clip edges) judged by a fixed rule or by one of four models. Methods and cross-validated figures come from state_models.json.
+// joined, so closures are followed across clip edges) judged by a fixed rule or by one of seven models. Methods and cross-validated figures come from state_models.json.
 // It has its own method selector and never changes the closure detection above.
 let stateCatalog = null, stateInfo = null, stateMethod = "r2", stateError = "";
 let stateMonitor = new StateMonitor();
@@ -631,11 +633,18 @@ function stateDescription(m) {
   if (m.kind === "rule")
     return "No machine learning. Drowsy if the eyes are closed (eye aspect ratio, EAR ≤ " + det.closes_at_or_below.toFixed(2) + ") in " + pct(m.at_least) +
       " or more of the minute’s usable frames (percentage of eyelid closure, PERCLOS).";
+  const on = m.name + " on " + m.payload.features.length + " eye measures of the minute. ";
+  if (m.payload.family === "Linear SVM") return on + "Drowsy when its decision value is above 0 (it gives no probability).";
+  if (m.payload.family === "KNN") return on + "Drowsy when more than half of the " + m.payload.k + " most similar minutes from the training people were drowsy.";
+  if (m.payload.family === "Decision tree") return on + "Drowsy when the drowsy share of its leaf (its score) is above " + m.payload.threshold.toFixed(2) + ".";
   return m.name + " on " + m.payload.features.length + " eye measures of the minute. Drowsy when its score is " +
     m.payload.threshold.toFixed(2) + " or more.";
 }
+// What the score of a model is called, and how it is compared with its threshold (a strict model: above it).
+const scoreName = m => ({"Linear SVM":"Decision value", KNN:"Drowsy share of the " + m.payload.k + " nearest", "Decision tree":"Score (drowsy share in the leaf)"}[m.payload.family] || "Score");
+const cutText = m => m.payload.strict ? "drowsy above " + m.payload.threshold.toFixed(2) : "drowsy at " + m.payload.threshold.toFixed(2) + " or more";
 function stateValue(m, r) {
-  if (m.kind === "model") return "Score " + r.score.toFixed(3) + " · drowsy at " + m.payload.threshold.toFixed(2) + " or more";
+  if (m.kind === "model") return scoreName(m) + " " + r.score.toFixed(3) + " · " + cutText(m);
   if (m.feature === "det_longest_s") return "Longest closure " + r.value.toFixed(1) + " s · drowsy at " + m.at_least.toFixed(1) + " s or more";
   return "Eyes closed in " + (100 * r.value).toFixed(1) + " % of usable frames · drowsy at " + pct(m.at_least) + " or more";
 }
@@ -772,7 +781,7 @@ function renderLink() {
     drivers.append(linkRow("Longest closure", Number.isFinite(f.det_longest_s) ? f.det_longest_s.toFixed(1) + " s" : "—"));
     drivers.append(linkRow("PERCLOS", Number.isFinite(f["abs_share_0.20"]) ? (100 * f["abs_share_0.20"]).toFixed(1) + " %" : "—"));
     if (latest.status !== "ok") drivers.append(linkRow(m.name, "not scored: " + pct(f.valid_share) + " usable, " + pct(stateInfo.min_valid_share) + " needed"));
-    else if (m.kind === "model") drivers.append(linkRow(m.name + " score", latest.score.toFixed(3) + " · drowsy at " + m.payload.threshold.toFixed(2) + " or more"));
+    else if (m.kind === "model") drivers.append(linkRow(m.name + " " + scoreName(m).toLowerCase(), latest.score.toFixed(3) + " · " + cutText(m)));
     else if (m.feature === "det_longest_s") drivers.append(linkRow("Rule value", latest.value.toFixed(1) + " s · drowsy at " + m.at_least.toFixed(1) + " s or more"));
     else drivers.append(linkRow("Rule value", (100 * latest.value).toFixed(1) + " % · drowsy at " + pct(m.at_least) + " or more"));
   }
@@ -820,13 +829,49 @@ function tone(ctx, freq, delay, length) {
   osc.onended = () => {voices.delete(osc); osc.disconnect(); gain.disconnect();};
   osc.start(t0); osc.stop(t0 + length + .02);
 }
-const beepTest = () => soundOn && withAudio(ctx => tone(ctx, 660, 0, .15));
-const beepClosure = () => soundOn && withAudio(ctx => tone(ctx, 880, 0, .22));
-const beepMinute = () => soundOn && withAudio(ctx => {tone(ctx, 440, 0, .28); tone(ctx, 330, .34, .34);});
+// Each alert is a beep, then one spoken phrase (built-in browser speech, local English voice only).
+const beepTest = () => soundOn && (withAudio(ctx => tone(ctx, 660, 0, .15)), sayAlert("test", "Alert sound on.", 0));
+const beepClosure = text => soundOn && (withAudio(ctx => tone(ctx, 880, 0, .22)), sayAlert("closure", text, 260));
+const beepMinute = () => soundOn && (withAudio(ctx => {tone(ctx, 440, 0, .28); tone(ctx, 330, .34, .34);}),
+  sayAlert("minute", "The last minute reads drowsy.", 720));
+// Speech. Never queued: a new alert first cancels anything still pending or being spoken. A minute phrase has
+// priority: a closure phrase is dropped (its beep still plays) while a minute phrase is pending or speaking.
+let voice = null;
+const speech = {kind:null, timer:null, speaking:false, utterance:null};
+function pickVoice() {
+  const synth = window.speechSynthesis;
+  if (!synth) {voice = null; return;}
+  const english = synth.getVoices().filter(v => /^en([-_]|$)/i.test(v.lang));
+  voice = english.find(v => v.localService) || null;
+}
+function sayAlert(kind, text, delay) {
+  const synth = window.speechSynthesis;
+  if (!soundOn || !synth || !voice) return;
+  if (kind === "closure" && speech.kind === "minute" && (speech.timer !== null || speech.speaking)) return;
+  silenceSpeech();
+  speech.kind = kind;
+  const say = () => {
+    speech.timer = null;
+    const u = new SpeechSynthesisUtterance(text);
+    u.voice = voice; u.lang = voice.lang; u.rate = 1; u.volume = .8;
+    const done = () => {if (speech.utterance === u) {speech.speaking = false; speech.kind = null; speech.utterance = null;}};
+    u.onend = done; u.onerror = done;
+    speech.utterance = u; speech.speaking = true;
+    synth.speak(u);
+  };
+  if (delay > 0) speech.timer = setTimeout(() => safeSound(say), delay);   // after the beep
+  else say();   // inside the click that switched the sound on, so the browser lets speech start
+}
+function silenceSpeech() {
+  if (speech.timer !== null) clearTimeout(speech.timer);
+  speech.timer = null; speech.speaking = false; speech.kind = null; speech.utterance = null;
+  if (window.speechSynthesis) safeSound(() => window.speechSynthesis.cancel());
+}
 // Stops everything still sounding (Stop, a new session, leaving the page, switching the sound off).
 function silenceSound() {
   for (const osc of [...voices]) safeSound(() => osc.stop());
   voices.clear();
+  silenceSpeech();
 }
 function wakeSound() {
   if (soundOn) safeSound(() => {const ctx = audioContext(); if (ctx && ctx.state === "suspended") ctx.resume().catch(() => {});});
@@ -839,15 +884,23 @@ function soundMinute() {
   const r = minuteResult(m, minutes[n - 1]), before = n > 1 ? minuteResult(m, minutes[n - 2]) : null;
   if (r.status === "ok" && r.drowsy && !(before && before.status === "ok" && before.drowsy)) beepMinute();
 }
+const SOUND_LINE = "Beeps and says what was read on a flagged or long closure, and when the minute reading turns drowsy.";
 function showSound() {
   $("sound-label").textContent = "Alert sound: " + (soundOn ? "on" : "off");
+  $("sound-help").textContent = soundOn && !voice ?
+    "Beep only: this browser has no local English voice." : SOUND_LINE;
 }
 (function setupSound() {
   const box = $("sound");
   if (!(window.AudioContext || window.webkitAudioContext)) {
     box.disabled = true; $("sound-label").textContent = "Alert sound: not available in this browser"; return;
   }
-  box.checked = false; showSound();
+  box.checked = false;
+  safeSound(() => {
+    pickVoice();
+    if (window.speechSynthesis) window.speechSynthesis.addEventListener("voiceschanged", () => {pickVoice(); showSound();});
+  });
+  showSound();
   box.addEventListener("change", () => {
     soundOn = box.checked; showSound();
     if (soundOn) safeSound(() => {wakeSound(); beepTest();});   // one short test beep, inside the click

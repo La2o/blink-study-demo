@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#102a30">
   <meta name="description" content="Explore developing eye-closure events using a local camera, video file, or illustrative signal.">
   <title>Blink Study · Eye-closure monitor</title>
-  <link rel="stylesheet" href="./study.css?v=10">
+  <link rel="stylesheet" href="./study.css?v=12">
 </head>
 <body>
   <header class="mast"><div class="wrap mast-inner">
@@ -34,6 +34,7 @@
             <label><input type="radio" name="method" value="hgb" disabled><span>Gradient boosting</span></label>
           </div>
           <p class="method-line" id="method-line" aria-live="polite"></p>
+          <p class="method-line">This instant decision, taken while a closure is still going on, has four models. All seven models of the study are under “Last minute”.</p>
         </div>
         <div class="stage" id="stage">
           <canvas id="illustration" aria-label="Schematic eye showing an illustrative closure"></canvas>
@@ -61,7 +62,7 @@
         </div><span id="transport-info" class="transport-info">Synthetic trace · 70 s</span></div>
         <div class="sound-bar">
           <div class="source-switch sound-switch"><label><input type="checkbox" id="sound" role="switch" aria-describedby="sound-help"><span id="sound-label">Alert sound: off</span></label></div>
-          <p class="method-line" id="sound-help">Sounds on a flagged or long closure, and when the minute reading turns drowsy.</p>
+          <p class="method-line" id="sound-help">Beeps and says what was read on a flagged or long closure, and when the minute reading turns drowsy.</p>
         </div>
         <p id="notice" class="notice" aria-live="polite" hidden></p>
       </section>
@@ -116,8 +117,11 @@
           <div class="state-group"><div class="kicker" id="state-ml">With machine learning</div>
             <div class="source-switch method-switch" role="radiogroup" aria-labelledby="state-ml">
               <label><input type="radio" name="state-method" value="lr" disabled><span>Logistic regression</span></label>
-              <label><input type="radio" name="state-method" value="rf" disabled><span>Random forest</span></label>
+              <label><input type="radio" name="state-method" value="knn" disabled><span>k-nearest neighbours (KNN)</span></label>
+              <label><input type="radio" name="state-method" value="dt" disabled><span>Decision tree</span></label>
+              <label><input type="radio" name="state-method" value="lsvm" disabled><span>Linear SVM</span></label>
               <label><input type="radio" name="state-method" value="svm" disabled><span>SVM (RBF)</span></label>
+              <label><input type="radio" name="state-method" value="rf" disabled><span>Random forest</span></label>
               <label><input type="radio" name="state-method" value="hgb" disabled><span>Gradient boosting</span></label>
             </div></div>
           <p class="state-rule" id="state-rule"></p>
@@ -160,6 +164,6 @@
     </div>
     <footer><p>Camera and video frames are processed in this browser. Landmark tracking downloads Google MediaPipe on first use.</p><p>Research demonstration for use while stationary.</p><p>Not a medical or safety device. <span id="build" class="build"></span></p></footer>
   </main>
-  <script type="module" src="./app.mjs?v=10"></script>
+  <script type="module" src="./app.mjs?v=12"></script>
 </body>
 </html>
