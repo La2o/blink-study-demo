@@ -157,3 +157,7 @@ footer {display:flex;align-items:flex-start;justify-content:space-between;gap:20
 .sound-switch input:checked+span {background:#08715f;color:#fff;border-color:#08715f}
 .sound-switch input:disabled,.sound-switch input:disabled+span {cursor:not-allowed;opacity:.6}
 @media(max-width:730px){.sound-bar{padding-inline:14px}}
+.page-nav {display:flex;flex-wrap:wrap;gap:8px;padding-top:18px}
+.page-nav a {padding:6px 12px;border:1px solid var(--line);border-radius:999px;background:var(--surface);color:var(--ink,#102e32);text-decoration:none;font-size:.88rem}
+.page-nav a[aria-current=page] {background:#e3ebe4;font-weight:600}
+.page-nav a:focus-visible {outline:2px solid var(--teal,#167660);outline-offset:2px}

@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#102a30">
   <meta name="description" content="Explore developing eye-closure events using a local camera, video file, or illustrative signal.">
   <title>Blink Study · Eye-closure monitor</title>
-  <link rel="stylesheet" href="./study.css?v=12">
+  <link rel="stylesheet" href="./study.css?v=13">
 </head>
 <body>
   <header class="mast"><div class="wrap mast-inner">
@@ -14,6 +14,7 @@
     <span class="course">DAI503 <span>/</span> Machine Learning</span>
   </div></header>
   <main class="wrap">
+    <nav class="page-nav" aria-label="Pages of this demo"><a href="./index.html" aria-current="page">One closure and one minute</a><a href="./early.html">Early warning</a></nav>
     <div class="intro"><h1>Eye-closure monitor</h1><p>Watch an eye closure develop and inspect the signal behind each decision.</p></div>
     <div class="workspace">
       <section class="visual-panel" aria-labelledby="view-title">
@@ -27,14 +28,18 @@
         <div class="method-bar">
           <div class="kicker" id="method-title">Detection method</div>
           <div class="source-switch method-switch" role="radiogroup" aria-labelledby="method-title">
-            <label><input type="radio" name="method" value="rule" checked><span>No model: rule only</span></label>
+            <label><input type="radio" name="method" value="length" checked disabled><span>Rule: closure of 0.83 s or more</span></label>
+            <label><input type="radio" name="method" value="slow" disabled><span>Rule: slow blink</span></label>
             <label><input type="radio" name="method" value="lr" disabled><span>Logistic regression</span></label>
-            <label><input type="radio" name="method" value="rf" disabled><span>Random forest</span></label>
+            <label><input type="radio" name="method" value="knn" disabled><span>k-nearest neighbours (KNN)</span></label>
+            <label><input type="radio" name="method" value="dt" disabled><span>Decision tree</span></label>
+            <label><input type="radio" name="method" value="lsvm" disabled><span>Linear SVM</span></label>
             <label><input type="radio" name="method" value="svm" disabled><span>SVM (RBF)</span></label>
+            <label><input type="radio" name="method" value="rf" disabled><span>Random forest</span></label>
             <label><input type="radio" name="method" value="hgb" disabled><span>Gradient boosting</span></label>
           </div>
           <p class="method-line" id="method-line" aria-live="polite"></p>
-          <p class="method-line">This instant decision, taken while a closure is still going on, has four models. All seven models of the study are under “Last minute”.</p>
+          <p class="method-line" id="method-explain">This call is taken when a closure ends, from 16 measurements of that one closure: does it look like a closure from an alert or from a drowsy recording? One closure says little by itself, as the figures above show, which is why the minute reading below exists. While the eyes are still shut, only the length rule can warn (0.83 s or more). The figures were measured on whole recordings; this page learns the open-eye level as it goes (30 s of calibration first), so it can find slightly different closures: in a check on three recordings it found 360 of the study's 400.</p>
         </div>
         <div class="stage" id="stage">
           <canvas id="illustration" aria-label="Schematic eye showing an illustrative closure"></canvas>
@@ -49,10 +54,10 @@
           <div class="progress" id="progress" role="progressbar" aria-label="Video playback" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" hidden><i id="progress-fill"></i></div>
         </div>
         <div class="plots">
-          <div class="plots-head"><h3>Live traces</h3><p class="sub" id="trace-sub">Eye aspect ratio and closure state over the last eight seconds</p></div>
-          <div class="chart chart-ear"><canvas id="trace" role="img" aria-label="Rolling plot of eye aspect ratio versus time, with dashed close and reopen thresholds"></canvas></div>
-          <div class="chart chart-state"><canvas id="states" role="img" aria-label="Rolling strip showing when the eyes were closed; flagged and long closures are red"></canvas></div>
-          <ul class="legend" aria-hidden="true"><li><i class="sw closed"></i>Closure</li><li><i class="sw flagged"></i>Flagged or long closure</li><li><i class="sw tick"></i>Checkpoint</li><li><i class="sw gap"></i>Tracking lost</li></ul>
+          <div class="plots-head"><h3>Live traces</h3><p class="sub" id="trace-sub">Eye ratio relative to this person’s open eye, and closure state, over the last eight seconds</p></div>
+          <div class="chart chart-ear"><canvas id="trace" role="img" aria-label="Rolling plot of the eye ratio relative to the open-eye level versus time, with dashed close and reopen thresholds"></canvas></div>
+          <div class="chart chart-state"><canvas id="states" role="img" aria-label="Rolling strip showing when the eyes were closed; long closures and closures called like drowsy recordings are red"></canvas></div>
+          <ul class="legend" aria-hidden="true"><li><i class="sw closed"></i>Closure</li><li><i class="sw flagged"></i>Long closure, or called like a drowsy recording</li><li><i class="sw gap"></i>Tracking lost</li></ul>
         </div>
         <div class="transport"><div class="actions">
           <button type="button" class="primary" id="start">Play example</button>
@@ -62,7 +67,7 @@
         </div><span id="transport-info" class="transport-info">Synthetic trace · 70 s</span></div>
         <div class="sound-bar">
           <div class="source-switch sound-switch"><label><input type="checkbox" id="sound" role="switch" aria-describedby="sound-help"><span id="sound-label">Alert sound: off</span></label></div>
-          <p class="method-line" id="sound-help">Beeps and says what was read on a flagged or long closure, and when the minute reading turns drowsy.</p>
+          <p class="method-line" id="sound-help">Beeps and says what was read on a long closure (0.83 s or more), and when the minute reading turns drowsy.</p>
         </div>
         <p id="notice" class="notice" aria-live="polite" hidden></p>
       </section>
@@ -73,11 +78,11 @@
           <p class="phase-detail" id="phase-detail">Play the example to follow a short blink and a longer closure.</p>
           <p class="method-readout" id="method-readout"></p>
           <div class="elapsed"><span>Closure elapsed</span><strong id="elapsed">—</strong></div>
-          <div class="checkpoint" aria-label="Progress through observation checkpoints"><div id="checkpoint-fill"></div></div>
-          <div class="tick-labels" aria-hidden="true"><span>0.00</span><span>0.20</span><span>0.40</span><span>0.60</span><span>0.80 s</span></div>
+          <div class="checkpoint" aria-label="Progress of the closure towards the long-closure warning"><div id="checkpoint-fill"></div></div>
+          <div class="tick-labels" aria-hidden="true"><span>0.00</span><span>0.21</span><span>0.42</span><span>0.62</span><span>0.83 s</span></div>
           <dl class="measurements"><div><dt>Eye ratio <abbr title="Eye aspect ratio">EAR</abbr></dt><dd id="ear">—</dd></div>
             <div><dt>Mouth ratio <abbr title="Study-specific mouth geometry ratio">MAR*</abbr></dt><dd id="mar">—</dd></div>
-            <div><dt>Model score</dt><dd id="score">—</dd></div>
+            <div><dt>Relative eye level</dt><dd id="score">—</dd></div>
           </dl>
           <div id="pulse-readout" hidden><div class="pulse-value"><span>Camera pulse estimate</span><strong id="pulse-bpm">—</strong></div>
             <p id="pulse-status">Collecting a 30-second color window.</p></div>
@@ -91,15 +96,15 @@
           <div><dt>Time analysed</dt><dd id="sum-time">—</dd></div>
           <div><dt>Closures detected</dt><dd id="sum-count">—</dd></div>
           <div><dt>Closures per minute</dt><dd id="sum-rate">—</dd></div>
-          <div><dt>Flagged at checkpoint</dt><dd id="sum-flagged">—</dd></div>
-          <div><dt>Long closures <span class="unit">≥ 0.85 s</span></dt><dd id="sum-long">—</dd></div>
+          <div><dt>Called like drowsy recordings</dt><dd id="sum-flagged">—</dd></div>
+          <div><dt>Long closures <span class="unit" id="sum-long-unit">≥ 0.83 s</span></dt><dd id="sum-long">—</dd></div>
           <div><dt>Longest closure</dt><dd id="sum-longest">—</dd></div>
           <div><dt>Time with eyes closed</dt><dd id="sum-closed">—</dd></div>
           <div><dt>Tracking lost</dt><dd id="sum-lost">—</dd></div>
         </dl>
         <div class="log-wrap" tabindex="0" role="region" aria-label="Closure event log, scrollable">
           <table class="log"><caption class="sr-only">Completed closures, newest first</caption>
-            <thead><tr><th scope="col">Onset</th><th scope="col">Duration</th><th scope="col">Method</th><th scope="col">Score</th><th scope="col">Decision</th></tr></thead>
+            <thead><tr><th scope="col">Onset</th><th scope="col">Duration</th><th scope="col">Method</th><th scope="col">Score</th><th scope="col">Call</th></tr></thead>
             <tbody id="log-body"></tbody></table>
         </div>
         <p id="sr-status" class="sr-only" aria-live="polite"></p>
@@ -141,7 +146,7 @@
           <div class="state-progress" id="link-progress" aria-hidden="true" hidden><i id="link-fill"></i></div>
           <div class="chart chart-link"><canvas id="link-canvas" role="img" aria-label="Timeline of closures and minute readings"></canvas></div>
           <ul class="legend" aria-hidden="true">
-            <li><i class="sw closed"></i>Closure</li><li><i class="sw flagged"></i>Flagged or long closure</li>
+            <li><i class="sw closed"></i>Closure</li><li><i class="sw flagged"></i>Long closure, or called like a drowsy recording</li>
             <li><i class="sw alert"></i>Alert</li><li><i class="sw drowsy"></i>Drowsy</li><li><i class="sw lost"></i>Not enough usable frames</li>
           </ul>
           <p class="state-window" id="link-caption"></p>
@@ -164,6 +169,6 @@
     </div>
     <footer><p>Camera and video frames are processed in this browser. Landmark tracking downloads Google MediaPipe on first use.</p><p>Research demonstration for use while stationary.</p><p>Not a medical or safety device. <span id="build" class="build"></span></p></footer>
   </main>
-  <script type="module" src="./app.mjs?v=12"></script>
+  <script type="module" src="./app.mjs?v=13"></script>
 </body>
 </html>

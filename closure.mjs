@@ -340,8 +340,8 @@ export class ClosureTracker {
 
 // ---- 4. Scoring (make_demo_models.py, browser_score) ----------------------------------------------------
 
-const FAMILIES = new Set(["LR", "DT", "HGB", "RF", "SVM", "KNN"]);
-const SCALED = new Set(["LR", "SVM", "KNN"]);          // standardised before the model, as in the pipeline
+const FAMILIES = new Set(["LR", "DT", "HGB", "RF", "SVM", "KNN", "LSVM"]);
+const SCALED = new Set(["LR", "SVM", "KNN", "LSVM"]);          // standardised before the model, as in the pipeline
 const isTree = t => t && Array.isArray(t.left) && [t.right, t.feature, t.cut, t.value].every(a => Array.isArray(a) && a.length === t.left.length);
 
 // Throws if a payload cannot be scored here (wrong shape, or a feature this page does not compute).
@@ -355,6 +355,7 @@ export function checkPayload(p) {
   const scaled = () => Array.isArray(p.mean) && Array.isArray(p.scale) && p.mean.length === width && p.scale.length === width;
   const ok = {
     LR: () => scaled() && Array.isArray(p.coef) && p.coef.length === width && Number.isFinite(p.bias),
+    LSVM: () => scaled() && Array.isArray(p.coef) && p.coef.length === width && Number.isFinite(p.bias),
     DT: () => isTree(p.tree),
     RF: () => Array.isArray(p.trees) && p.trees.length > 0 && p.trees.every(isTree),
     HGB: () => Array.isArray(p.trees) && Number.isFinite(p.bias) && p.trees.every(t => isTree(t) && Array.isArray(t.leaf)),
@@ -391,6 +392,11 @@ export function scorePayload(p, x) {
     for (let n = 0; n < z.length; n++) s += p.coef[n] * z[n];
     return sigmoid(p.bias + s);
   }
+  if (p.family === "LSVM") {   // linear SVM: the decision value w.z + b (no probability)
+    let s = 0;
+    for (let n = 0; n < z.length; n++) s += p.coef[n] * z[n];
+    return s + p.bias;
+  }
   if (p.family === "DT") return leaf(p.tree, z);
   if (p.family === "RF") {
     let total = 0;
@@ -406,6 +412,21 @@ export function scorePayload(p, x) {
       s += p.dual[r] * Math.exp(-p.gamma * d2);
     }
     return s + p.bias;
+  }
+  if (p.family === "KNN" && p.weights === "uniform") {
+    // equal votes: the share of drowsy labels among the k nearest by squared distance; a tie keeps the lower index
+    const best = [];
+    for (let r = 0; r < p.points.length; r++) {
+      const v = p.points[r];
+      let d2 = 0;
+      for (let q = 0; q < z.length; q++) {const dq = v[q] - z[q]; d2 += dq * dq;}
+      if (best.length === p.k && !(d2 < best[p.k - 1][0])) continue;
+      let at = best.length;
+      while (at > 0 && best[at - 1][0] > d2) at--;
+      best.splice(at, 0, [d2, r]);
+      if (best.length > p.k) best.pop();
+    }
+    return best.reduce((a, [, r]) => a + (p.y[r] === 1 ? 1 : 0), 0) / best.length;
   }
   if (p.family === "KNN") {
     // the k nearest training closures; a tie keeps the lower index (np.argsort, kind="stable")
@@ -440,10 +461,11 @@ export function scorePayload(p, x) {
   return sigmoid(raw);
 }
 
-// Drowsy closure when the score reaches the threshold chosen in the study (score >= threshold).
+// Drowsy closure when the score reaches the threshold chosen in the study (score >= threshold); a payload with
+// "strict": true (the seven models of the demo's top panel) is drowsy only above it, as scikit-learn's predict decides.
 export function decide(p, features) {
   const score = scorePayload(p, featureVector(p, features));
-  return {score, drowsy: score >= p.threshold};
+  return {score, drowsy: p.strict ? score > p.threshold : score >= p.threshold};
 }
 
 // The two rules without a model (common.py): long closure, and the notebook's slow-blink rule.
