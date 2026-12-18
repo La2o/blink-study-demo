@@ -150,3 +150,10 @@ footer {display:flex;align-items:flex-start;justify-content:space-between;gap:20
 .link-list {margin:6px 0 0}.link-list>div {gap:10px}.link-list dt {font-size:.86rem}.link-list dd {font-size:.95rem;text-align:right}
 .link-body .state-note {margin-top:10px}
 @media(max-width:420px){.chart-link{height:96px}.link-list dd{font-size:.9rem}}
+
+/* Alert sound switch */
+.sound-bar {padding:2px 20px 14px;display:flex;flex-wrap:wrap;align-items:center;gap:6px 14px}
+.sound-bar .method-line {margin:0;min-height:0;flex:1 1 220px}
+.sound-switch input:checked+span {background:#08715f;color:#fff;border-color:#08715f}
+.sound-switch input:disabled,.sound-switch input:disabled+span {cursor:not-allowed;opacity:.6}
+@media(max-width:730px){.sound-bar{padding-inline:14px}}

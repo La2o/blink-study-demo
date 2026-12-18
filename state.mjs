@@ -4,7 +4,7 @@
 // followed across the old 10-s clip edges, so a closure is not cut in two.
 // The arithmetic follows NumPy step by step (pairwise sums, linear-interpolation percentiles, population SD),
 // so the browser gives the same numbers as the Python code that trained the models.
-import {scoreModel} from "./monitor.mjs?v=9";
+import {scoreModel} from "./monitor.mjs?v=10";
 
 export const FPS = 10, WINDOW_FRAMES = 600, UPDATE_FRAMES = 100, MIN_VALID = .7;
 const SCHEMA = "blink-study-state-1";

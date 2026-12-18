@@ -1,11 +1,11 @@
 // The host lets browsers keep scripts for ten minutes. Each release changes this number here and in
 // index.html, so a phone can never pair a new page with an old script.
-import {EventMonitor} from "./monitor.mjs?v=9";
-import {faceRatios, exampleRatios, EXAMPLE_SECONDS, OUTLINES, MOUTH_POINTS} from "./signals.mjs?v=9";
-import {drawEye, drawTrace, drawClosures} from "./plots.mjs?v=9";
-import {ForeheadPulse} from "./forehead.mjs?v=9";
-import {StateMonitor, checkStateCatalog, decide, FPS, UPDATE_FRAMES} from "./state.mjs?v=9";
-const BUILD = "9";
+import {EventMonitor} from "./monitor.mjs?v=10";
+import {faceRatios, exampleRatios, EXAMPLE_SECONDS, OUTLINES, MOUTH_POINTS} from "./signals.mjs?v=10";
+import {drawEye, drawTrace, drawClosures} from "./plots.mjs?v=10";
+import {ForeheadPulse} from "./forehead.mjs?v=10";
+import {StateMonitor, checkStateCatalog, decide, FPS, UPDATE_FRAMES} from "./state.mjs?v=10";
+const BUILD = "10";
 
 const UPDATE_SECONDS = UPDATE_FRAMES / FPS;
 const $ = id => document.getElementById(id);
@@ -256,6 +256,7 @@ function clearTrace() {
   scoredThisEvent = false;
   log = new SessionLog();
   stateMonitor = new StateMonitor(); minutes = [];
+  silenceSound();
   resetHud(); clearSummary();
   $("progress-fill").style.width = "0"; $("progress").setAttribute("aria-valuenow", "0");
   $("timecode").textContent = timestamp(0);
@@ -308,6 +309,11 @@ function observe(t, ear, mar) {
   const state = monitor.step(t, ear, mar);
   rows.push([t, ear, mar]); now = t;
   const events = log.update(t, state);
+  // One beep per closure, when it first becomes flagged or long (the events that make its timeline mark red).
+  safeSound(() => {
+    const c = log.current;
+    if (c && (events.includes("flagged") || events.includes("long")) && !c.beeped) {c.beeped = true; beepClosure();}
+  });
   if (ear !== null) lastEar = ear;
   $("timecode").textContent = timestamp(t);
   $("download").disabled = false;
@@ -322,6 +328,7 @@ function observe(t, ear, mar) {
     const fresh = stateMonitor.push(t, ear, mar);
     if (!stateMonitor.window) minutes = [];   // the minute collection started again
     else if (fresh) minutes.push(stateMonitor.window);
+    if (fresh && stateMonitor.window) safeSound(soundMinute);
     if (fresh) announceState();
     renderState();
   } catch (error) {console.warn("Minute readout", error);}
@@ -777,6 +784,76 @@ function renderLink() {
 function safeLink() {
   try {renderLink();} catch (error) {console.warn("Closure to minute panel", error);}
 }
+// Alert sound (optional, off by default). Generated beeps with the Web Audio API: no file, no network, no speech.
+// The AudioContext is made or resumed only inside a click (the switch, Play, Use my camera, Choose video), so
+// autoplay rules are met. Closure beep: one high tone. Minute beep: two lower tones, falling.
+// An error here must not reach closure tracking or the minute readout, so every call goes through safeSound().
+let soundOn = false, audioCtx = null;
+const voices = new Set();
+function safeSound(fn) {
+  try {fn();} catch (error) {console.warn("Alert sound", error);}
+}
+function audioContext() {
+  if (!audioCtx) {
+    const Context = window.AudioContext || window.webkitAudioContext;
+    if (!Context) return null;
+    audioCtx = new Context();
+  }
+  return audioCtx;
+}
+// Run fn(ctx) once the context is running; a context the browser still blocks is skipped, never queued.
+function withAudio(fn) {
+  const ctx = audioContext();
+  if (!ctx) return;
+  if (ctx.state === "running") fn(ctx);
+  else ctx.resume().then(() => {if (ctx.state === "running") fn(ctx);}).catch(() => {});
+}
+function tone(ctx, freq, delay, length) {
+  const osc = ctx.createOscillator(), gain = ctx.createGain(), t0 = ctx.currentTime + delay, fade = .02;
+  osc.type = "sine"; osc.frequency.value = freq;
+  gain.gain.setValueAtTime(0, t0);
+  gain.gain.linearRampToValueAtTime(.2, t0 + fade);
+  gain.gain.setValueAtTime(.2, t0 + length - fade);
+  gain.gain.linearRampToValueAtTime(0, t0 + length);
+  osc.connect(gain); gain.connect(ctx.destination);
+  voices.add(osc);
+  osc.onended = () => {voices.delete(osc); osc.disconnect(); gain.disconnect();};
+  osc.start(t0); osc.stop(t0 + length + .02);
+}
+const beepTest = () => soundOn && withAudio(ctx => tone(ctx, 660, 0, .15));
+const beepClosure = () => soundOn && withAudio(ctx => tone(ctx, 880, 0, .22));
+const beepMinute = () => soundOn && withAudio(ctx => {tone(ctx, 440, 0, .28); tone(ctx, 330, .34, .34);});
+// Stops everything still sounding (Stop, a new session, leaving the page, switching the sound off).
+function silenceSound() {
+  for (const osc of [...voices]) safeSound(() => osc.stop());
+  voices.clear();
+}
+function wakeSound() {
+  if (soundOn) safeSound(() => {const ctx = audioContext(); if (ctx && ctx.state === "suspended") ctx.resume().catch(() => {});});
+}
+// The latest minute reading of the selected method turned drowsy: it is drowsy and the reading before it
+// (if any) was not (alert, or not enough usable frames). Not repeated while it stays drowsy.
+function soundMinute() {
+  const m = stateCatalog && stateCatalog.get(stateMethod), n = minutes.length;
+  if (!m || !n) return;
+  const r = minuteResult(m, minutes[n - 1]), before = n > 1 ? minuteResult(m, minutes[n - 2]) : null;
+  if (r.status === "ok" && r.drowsy && !(before && before.status === "ok" && before.drowsy)) beepMinute();
+}
+function showSound() {
+  $("sound-label").textContent = "Alert sound: " + (soundOn ? "on" : "off");
+}
+(function setupSound() {
+  const box = $("sound");
+  if (!(window.AudioContext || window.webkitAudioContext)) {
+    box.disabled = true; $("sound-label").textContent = "Alert sound: not available in this browser"; return;
+  }
+  box.checked = false; showSound();
+  box.addEventListener("change", () => {
+    soundOn = box.checked; showSound();
+    if (soundOn) safeSound(() => {wakeSound(); beepTest();});   // one short test beep, inside the click
+    else silenceSound();
+  });
+})();
 async function loadStateModels() {
   try {
     const limit = new AbortController(), timer = setTimeout(() => limit.abort(), 10000);
@@ -808,16 +885,19 @@ document.querySelectorAll('input[name="source"]').forEach(input => {
   input.addEventListener("change", () => {if (input.checked) selectSource(input.value);});
 });
 startButton.addEventListener("click", () => {
+  wakeSound();
   if (source === "file") $("video-file").click();
   else start();
 });
-stopButton.addEventListener("click", () => {finish("Session stopped"); syncCameraShortcut();});
+stopButton.addEventListener("click", () => {silenceSound(); finish("Session stopped"); syncCameraShortcut();});
 $("use-camera").addEventListener("click", () => {
+  wakeSound();
   document.querySelector('input[name="source"][value="camera"]').checked = true;
   selectSource("camera"); start();
 });
 $("video-file").addEventListener("change", event => {
   const file = event.target.files[0];event.target.value = "";
+  wakeSound();
   if (file) start(file);
 });
 document.querySelectorAll('input[name="method"]').forEach(input => {
@@ -838,7 +918,7 @@ $("download-events").addEventListener("click", () => {
      c.score === null ? "" : c.score.toFixed(4), c.decision, label, c.method].join(",")).join("\r\n") + "\r\n";
   csvDownload("blink-study-events-" + source + ".csv", csv);
 });
-window.addEventListener("pagehide", () => finish());
+window.addEventListener("pagehide", () => {silenceSound(); finish();});
 new ResizeObserver(() => {draw(); safeLink();}).observe(document.querySelector(".workspace"));
 selectSource("example");
 $("build").textContent = "Version " + BUILD + ".";
